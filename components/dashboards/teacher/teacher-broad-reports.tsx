@@ -2061,7 +2061,11 @@ export function TeacherBroadReports() {
                 const secId =
                   selectedSectionId ||
                   String(currentSections[0]?.id || classSummary.sectionId || 1)
-                const res = await apiSlice.post<{ success: boolean; message?: string }>(
+                const res = await apiSlice.post<{
+                  success: boolean
+                  message?: string
+                  teacherSignatureUrl?: string
+                }>(
                   endpoints.teacher.saveCommentary,
                   {
                     studentId: payload.studentId,
@@ -2077,6 +2081,19 @@ export function TeacherBroadReports() {
                 )
                 if (res.success) {
                   toast.success("Teacher's comment, traits & signature saved to report card immediately!")
+                  if (res.teacherSignatureUrl) {
+                    setReportsData((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            schoolBranding: {
+                              ...(prev.schoolBranding || {}),
+                              classTeacherSignatureUrl: res.teacherSignatureUrl || null,
+                            },
+                          }
+                        : prev
+                    )
+                  }
                   await fetchReports()
                   setPreviewStudentRow((prev) =>
                     prev
