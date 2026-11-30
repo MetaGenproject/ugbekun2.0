@@ -809,8 +809,37 @@ export function AdminDashboard({ user, activeSection = 'overview', branchStats: 
     return <LibraryManagement />
   }
 
-  if (activeSection === 'comprehensive-reports') {
-    return <ComprehensiveReports />
+  if (
+    activeSection === 'comprehensive-reports' ||
+    activeSection === 'reports-student-records' ||
+    activeSection === 'reports-student-registrations' ||
+    activeSection === 'reports-attendance' ||
+    activeSection === 'reports-fee-aging' ||
+    activeSection === 'reports-admissions' ||
+    activeSection === 'reports-inventory' ||
+    activeSection === 'reports-staff' ||
+    activeSection === 'reports-academic'
+  ) {
+    const initialCategory =
+      activeSection === 'reports-student-records'
+        ? 'student-records'
+        : activeSection === 'reports-student-registrations'
+        ? 'student-registrations'
+        : activeSection === 'reports-attendance'
+        ? 'attendance'
+        : activeSection === 'reports-fee-aging'
+        ? 'financial'
+        : activeSection === 'reports-admissions'
+        ? 'admissions'
+        : activeSection === 'reports-inventory'
+        ? 'inventory'
+        : activeSection === 'reports-staff'
+        ? 'staff'
+        : activeSection === 'reports-academic'
+        ? 'academic'
+        : 'student-records'
+
+    return <ComprehensiveReports initialCategory={initialCategory} />
   }
 
   if (activeSection === 'inventory') {

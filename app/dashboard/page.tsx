@@ -196,7 +196,22 @@ const getNavLinks = (role: number, branchStats?: BranchStats | null): NavLink[] 
         { id: 'inventory', label: 'Inventory', icon: Boxes, hasSub: true },
         { id: 'communication', label: 'Communication', icon: MessageSquare, hasSub: true },
         { id: 'campus-live', label: 'Campus Live', icon: Video, hasSub: true },
-        { id: 'comprehensive-reports', label: 'Reports', icon: FileText, hasSub: true },
+        {
+          id: 'comprehensive-reports',
+          label: 'Reports',
+          icon: FileText,
+          hasSub: true,
+          children: [
+            { id: 'reports-student-records', label: 'Total Student Records' },
+            { id: 'reports-student-registrations', label: 'Registration Intake' },
+            { id: 'reports-attendance', label: 'Attendance Analytics' },
+            { id: 'reports-fee-aging', label: 'Fee Debtor Aging' },
+            { id: 'reports-admissions', label: 'Admissions Funnel' },
+            { id: 'reports-inventory', label: 'Inventory Valuation' },
+            { id: 'reports-staff', label: 'Staff Punctuality' },
+            { id: 'reports-academic', label: 'Academic & AI Summary' },
+          ],
+        },
         { id: 'myeduride', label: 'MyEduRide', icon: Bus, hasSub: true },
         { id: 'website', label: 'Website', icon: Globe, hasSub: true },
         { id: 'settings', label: 'Settings', icon: Settings, hasSub: true },
@@ -944,7 +959,7 @@ export default function DashboardPage() {
         </header>
 
         {/* Main Section Content Area */}
-        <div className="p-3 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6 flex-1 print:p-0 print:max-w-none">
+        <div className="p-3 sm:p-6 lg:p-8 max-w-[1440px] w-full min-w-0 mx-auto space-y-6 flex-1 print:p-0 print:max-w-none">
           {renderDashboardContent()}
         </div>
 

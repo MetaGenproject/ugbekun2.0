@@ -29,6 +29,9 @@ import {
   EyeOff,
   Globe,
   ShieldOff,
+  ChevronLeft,
+  ChevronRight,
+  MessageCircle,
 } from 'lucide-react'
 import {
   Table,
@@ -108,6 +111,8 @@ interface StudentReportPreview {
   lastName: string
   admissionNo: string
   registerNo: string | null
+  parentName?: string | null
+  parentPhone?: string | null
   className: string
   sectionName?: string | null
   gender: string
@@ -173,10 +178,13 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
   const [schoolBranding, setSchoolBranding] = useState<Partial<SchoolReportBranding> | null>(null)
   const [previewStudent, setPreviewStudent] = useState<StudentReportPreview | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(9)
 
   // Batch Generation State
   const [isBatchGeneratingPdf, setIsBatchGeneratingPdf] = useState(false)
   const [downloadingStudentId, setDownloadingStudentId] = useState<number | null>(null)
+  const [sendingWhatsappStudentId, setSendingWhatsappStudentId] = useState<number | null>(null)
 
   // Assessment Stage Filter & Term Selection
   const [assessmentStage, setAssessmentStage] = useState<string>('FULL')
@@ -776,6 +784,137 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
     }
   }
 
+  const decodeBase64ToPdfBlob = (base64: string): Blob => {
+    const binary = atob(base64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+    return new Blob([bytes], { type: 'application/pdf' })
+  }
+
+  const triggerPdfDownload = (blob: Blob, filename: string) => {
+    const objectUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
+  }
+
+  const shareReportCardPdf = async (
+    pdfFile: File,
+    title: string,
+    text: string
+  ): Promise<'shared' | 'cancelled' | 'unsupported'> => {
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.share !== 'function' ||
+      typeof navigator.canShare !== 'function' ||
+      !navigator.canShare({ files: [pdfFile] })
+    ) {
+      return 'unsupported'
+    }
+    try {
+      await navigator.share({ title, text, files: [pdfFile] })
+      return 'shared'
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return 'cancelled'
+      return 'unsupported'
+    }
+  }
+
+  // Send single student report card via WhatsApp to linked parent number
+  const handleSendWhatsApp = async (st: StudentReportPreview) => {
+    if (!selectedClassId || !selectedSectionId) return
+    if (!st.parentPhone) {
+      toast.error(`No parent WhatsApp/phone number is linked to ${st.studentName}. Update the parent profile first.`)
+      return
+    }
+    setSendingWhatsappStudentId(st.id)
+    const stageLabel = assessmentStage === 'FULL' ? 'Terminal Report' : assessmentStage
+    toast.info(`Preparing ${stageLabel} PDF for ${st.parentName || 'parent'} on WhatsApp…`)
+
+    try {
+      const res = await apiSlice.post<{
+        success: boolean
+        mode: 'api' | 'wa_link'
+        recipientPhone: string
+        waUrl?: string
+        parentName?: string | null
+        messageText?: string
+        captionText?: string
+        filename?: string
+        pdfBase64?: string
+        message?: string
+      }>(endpoints.admin.reportCards.sendWhatsApp, {
+        studentId: st.id,
+        classId: selectedClassId,
+        sectionId: selectedSectionId,
+        sessionId: selectedSessionId || undefined,
+        termId: selectedTermId,
+        stage: assessmentStage,
+        rankingType,
+        rankingLimit,
+      })
+
+      if (!res?.success) {
+        throw new Error(res?.message || 'Failed to prepare WhatsApp delivery.')
+      }
+
+      if (res.mode === 'api') {
+        toast.success(`Report card PDF sent directly to ${res.parentName || 'parent'} (${res.recipientPhone}) on WhatsApp!`)
+        return
+      }
+
+      const safeLast = (st.lastName || 'Student').replace(/\s+/g, '_')
+      const safeFirst = (st.firstName || 'Record').replace(/\s+/g, '_')
+      const pdfFilename = res.filename || `Report_Card_${safeLast}_${safeFirst}_${assessmentStage}.pdf`
+
+      if (res.pdfBase64) {
+        const pdfBlob = decodeBase64ToPdfBlob(res.pdfBase64)
+        const pdfFile = new File([pdfBlob], pdfFilename, { type: 'application/pdf' })
+        const shareResult = await shareReportCardPdf(
+          pdfFile,
+          `${st.studentName} — Report Card PDF`,
+          res.captionText || res.messageText || ''
+        )
+
+        if (shareResult === 'shared') {
+          toast.success(
+            `Shared ${pdfFilename}! Select ${res.parentName || 'the parent'} (${res.recipientPhone}) in WhatsApp.`
+          )
+          return
+        }
+        if (shareResult === 'cancelled') {
+          toast.info('WhatsApp share cancelled.')
+          return
+        }
+
+        // Desktop / fallback when native file share is unavailable: download the real PDF & open WhatsApp chat
+        triggerPdfDownload(pdfBlob, pdfFilename)
+        if (res.waUrl) {
+          window.open(res.waUrl, '_blank', 'noopener,noreferrer')
+        }
+        toast.success(
+          `Downloaded ${pdfFilename} and opened WhatsApp for ${res.parentName || 'parent'} (${res.recipientPhone}) — attach the downloaded PDF in the chat.`
+        )
+        return
+      }
+
+      if (res.waUrl) {
+        window.open(res.waUrl, '_blank', 'noopener,noreferrer')
+        toast.success(`Opened WhatsApp for ${res.parentName || 'parent'} (${res.recipientPhone}).`)
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to send report card to parent WhatsApp.')
+    } finally {
+      setSendingWhatsappStudentId(null)
+    }
+  }
+
   // 1-Click Batch PDF Class Report Cards Download
   const handleDownloadBatchPdf = async () => {
     if (!selectedClassId || !selectedSectionId) {
@@ -1062,21 +1201,35 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
     )
   }, [students, searchQuery])
 
+  // Reset pagination whenever filters, search, or page size change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery, selectedClassId, selectedSectionId, selectedSessionId, selectedTermId, assessmentStage, pageSize])
+
+  const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize))
+  const safePage = Math.min(currentPage, totalPages)
+  const paginatedStudents = useMemo(() => {
+    const startIdx = (safePage - 1) * pageSize
+    return filteredStudents.slice(startIdx, startIdx + pageSize)
+  }, [filteredStudents, safePage, pageSize])
+  const pageStart = filteredStudents.length === 0 ? 0 : (safePage - 1) * pageSize + 1
+  const pageEnd = Math.min(filteredStudents.length, safePage * pageSize)
+
   // Current selected class object
   const currentClass = classes.find(c => c.id === selectedClassId)
   const currentSections = currentClass?.sections || []
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6 w-full max-w-full min-w-0">
       {/* Header Banner */}
-      <div className="relative rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm overflow-hidden">
+      <div className="relative rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-6 shadow-sm overflow-hidden">
         <div className="absolute inset-0 pointer-events-none">
           <div className="absolute right-0 top-0 w-80 h-80 bg-rose-50/70 rounded-full blur-3xl opacity-70" />
           <div className="absolute left-1/3 bottom-0 w-60 h-60 bg-indigo-50/50 rounded-full blur-3xl opacity-50" />
         </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-200">
                 1-Click PDF Engine
               </span>
@@ -1084,17 +1237,18 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                 Real-Time DB Sync
               </span>
             </div>
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <FileText className="text-rose-600" size={24} /> Automated Report Card Generation Engine
+            <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight flex flex-wrap items-center gap-2">
+              <FileText className="text-rose-600 shrink-0" size={22} />
+              <span>Automated Report Card Generation Engine</span>
             </h1>
-            <p className="text-slate-500 text-sm font-medium">
+            <p className="text-slate-500 text-xs sm:text-sm font-medium">
               Instant 1-Click single and whole-classroom batch PDF report cards, AI automated commentary, psychomotor & affective evaluations, and report archives.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 w-full xl:w-auto">
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 w-full xl:w-auto min-w-0">
             {/* Live Publish Status Badge */}
-            <div className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center sm:justify-start gap-2 shadow-2xs transition-colors ${
+            <div className={`min-w-0 max-w-full px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center sm:justify-start gap-2 shadow-2xs transition-colors ${
               isPublished && pubDetails.isPublished
                 ? pubDetails.releaseFull
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -1250,12 +1404,12 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
       </div>
 
       {/* Classroom & Ranking Selector Strip */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 min-w-0">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
           {/* Academic Session */}
           {sessions.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500 flex items-center gap-1">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+              <span className="text-xs font-bold text-slate-500 flex items-center gap-1 shrink-0">
                 <Calendar size={13} className="text-rose-600" /> Session:
               </span>
               <select
@@ -1265,7 +1419,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                   setSelectedSessionId(sid)
                   fetchClasses(sid)
                 }}
-                className="px-3 py-1.5 rounded-xl border border-rose-200 text-xs font-bold bg-rose-50/50 text-slate-800 focus:outline-rose-500"
+                className="w-full sm:w-auto min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-xl border border-rose-200 text-xs font-bold bg-rose-50/50 text-slate-800 focus:outline-rose-500"
               >
                 {sessions.map(s => (
                   <option key={s.id} value={s.id}>
@@ -1276,8 +1430,8 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
             </div>
           )}
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500">Classroom:</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+            <span className="text-xs font-bold text-slate-500 shrink-0">Classroom:</span>
             <select
               value={selectedClassId || ''}
               onChange={e => {
@@ -1290,7 +1444,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                   setSelectedSectionId(null)
                 }
               }}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
+              className="w-full sm:w-auto min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
             >
               {classes.map(c => (
                 <option key={c.id} value={c.id}>
@@ -1300,12 +1454,12 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
             </select>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500">Section / Stream:</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
+            <span className="text-xs font-bold text-slate-500 shrink-0">Section / Stream:</span>
             <select
               value={selectedSectionId || ''}
               onChange={e => setSelectedSectionId(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
+              className="w-full sm:w-auto min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
             >
               {currentSections.map(s => (
                 <option key={s.id} value={s.id}>
@@ -1316,12 +1470,12 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
           </div>
 
           {/* Term Selector */}
-          <div className="flex items-center gap-2 border-l border-slate-200 pl-3">
-            <span className="text-xs font-bold text-slate-500">Term:</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 sm:border-l sm:border-slate-200 sm:pl-3 min-w-0">
+            <span className="text-xs font-bold text-slate-500 shrink-0">Term:</span>
             <select
               value={selectedTermId}
               onChange={e => setSelectedTermId(Number(e.target.value))}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
+              className="w-full sm:w-auto min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
             >
               <option value={1}>1st Term</option>
               <option value={2}>2nd Term</option>
@@ -1330,12 +1484,12 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
           </div>
 
           {/* Assessment Stage Filter (100% DB Matrix Driven) */}
-          <div className="flex items-center gap-2 border-l border-slate-200 pl-3">
-            <span className="text-xs font-bold text-slate-500">Stage:</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 sm:border-l sm:border-slate-200 sm:pl-3 min-w-0">
+            <span className="text-xs font-bold text-slate-500 shrink-0">Stage:</span>
             <select
               value={assessmentStage}
               onChange={e => setAssessmentStage(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-rose-200 text-xs font-bold bg-rose-50/60 text-rose-900"
+              className="w-full sm:w-auto min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border border-rose-200 text-xs font-bold bg-rose-50/60 text-rose-900"
             >
               <option value="FULL">
                 Full Terminal Report{fullMaxMarks ? ` (Out of ${fullMaxMarks})` : ''}
@@ -1359,55 +1513,58 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
             </select>
           </div>
 
-          <div className="flex items-center gap-2 border-l border-slate-200 pl-3">
-            <span className="text-xs font-bold text-slate-500">Class Position:</span>
-            <select
-              value={rankingType}
-              onChange={e => handleQuickUpdateActiveClassPosition(e.target.value as any, rankingLimit)}
-              className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                rankingType === 'hidden'
-                  ? 'border-slate-300 bg-slate-100 text-slate-600'
-                  : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
-              }`}
-              title="Toggle whether student position is shown on report cards for this class"
-            >
-              <option value="full">Show Position (Full Class Rank)</option>
-              <option value="topn">Show Position (Top N Only)</option>
-              <option value="hidden">Hide Position for This Class</option>
-            </select>
-            {rankingType === 'topn' && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 sm:border-l sm:border-slate-200 sm:pl-3 min-w-0">
+            <span className="text-xs font-bold text-slate-500 shrink-0">Class Position:</span>
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
               <select
-                value={rankingLimit}
-                onChange={e => handleQuickUpdateActiveClassPosition('topn', Number(e.target.value))}
-                className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800 cursor-pointer"
+                value={rankingType}
+                onChange={e => handleQuickUpdateActiveClassPosition(e.target.value as any, rankingLimit)}
+                className={`flex-1 sm:flex-initial min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                  rankingType === 'hidden'
+                    ? 'border-slate-300 bg-slate-100 text-slate-600'
+                    : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                }`}
+                title="Toggle whether student position is shown on report cards for this class"
               >
-                <option value={3}>Top 3</option>
-                <option value={5}>Top 5</option>
-                <option value={10}>Top 10</option>
+                <option value="full">Show Position (Full Class Rank)</option>
+                <option value="topn">Show Position (Top N Only)</option>
+                <option value="hidden">Hide Position for This Class</option>
               </select>
-            )}
+              {rankingType === 'topn' && (
+                <select
+                  value={rankingLimit}
+                  onChange={e => handleQuickUpdateActiveClassPosition('topn', Number(e.target.value))}
+                  className="min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800 cursor-pointer shrink-0"
+                >
+                  <option value={3}>Top 3</option>
+                  <option value={5}>Top 5</option>
+                  <option value={10}>Top 10</option>
+                </select>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="relative w-48 sm:w-60">
+        <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto min-w-0">
+          <div className="relative flex-1 min-w-0 sm:w-60 lg:flex-initial">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
             <input
               type="text"
               placeholder="Search student or reg no..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-slate-50"
+              className="w-full min-h-[40px] sm:min-h-0 pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-slate-50"
             />
           </div>
 
           <button
+            type="button"
             onClick={() => {
               if (selectedClassId && selectedSectionId) {
                 fetchStudents(selectedClassId, selectedSectionId, selectedSessionId || undefined)
               }
             }}
-            className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition"
+            className="p-2 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition shrink-0 flex items-center justify-center"
             title="Refresh"
           >
             <RefreshCw size={14} className={loadingStudents ? 'animate-spin' : ''} />
@@ -1434,37 +1591,37 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
           ) : (
             <>
               {/* Summary Stats Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Class Roster</span>
-                  <div className="flex items-center justify-between mt-1">
-                    <span className="text-xl font-black text-slate-900">{students.length} Pupils</span>
-                    <Users size={18} className="text-blue-500" />
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 min-w-0">
+                <div className="min-w-0 p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">Class Roster</span>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <span className="text-base sm:text-xl font-black text-slate-900 truncate">{students.length} Pupils</span>
+                    <Users size={18} className="text-blue-500 shrink-0" />
                   </div>
                 </div>
 
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                <div className="min-w-0 p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">
                     {currentClass?.usesScores === false ? 'Assessment Standard' : 'Class Average'}
                   </span>
-                  <div className="flex items-center justify-between mt-1">
-                    <span className="text-base sm:text-xl font-black text-slate-900">
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <span className="text-base sm:text-xl font-black text-slate-900 truncate">
                       {currentClass?.usesScores === false
                         ? 'Qualitative Domains'
                         : `${students.length > 0 ? (students.reduce((acc, s) => acc + (s.average || 0), 0) / students.length).toFixed(1) : 0}%`}
                     </span>
                     {currentClass?.usesScores === false ? (
-                      <Sparkles size={18} className="text-emerald-500" />
+                      <Sparkles size={18} className="text-emerald-500 shrink-0" />
                     ) : (
-                      <Award size={18} className="text-emerald-500" />
+                      <Award size={18} className="text-emerald-500 shrink-0" />
                     )}
                   </div>
                 </div>
 
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Evaluation Mode</span>
-                  <div className="flex items-center justify-between mt-1">
-                    <span className="text-xs font-black text-slate-900 uppercase">
+                <div className="min-w-0 p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">Evaluation Mode</span>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <span className="text-xs font-black text-slate-900 uppercase leading-tight">
                       {currentClass?.usesScores === false
                         ? 'Zero-Score Montessori'
                         : currentClass?.isEcd
@@ -1473,34 +1630,36 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                         ? `${maxTotal}-Point Matrix`
                         : 'Matrix Standard'}
                     </span>
-                    <GraduationCap size={18} className="text-indigo-500" />
+                    <GraduationCap size={18} className="text-indigo-500 shrink-0" />
                   </div>
                 </div>
 
-                <div className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">1-Click Batch Print</span>
+                <div className="min-w-0 p-3.5 sm:p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">1-Click Batch Print</span>
                   <button
+                    type="button"
                     onClick={handleDownloadBatchPdf}
                     disabled={isBatchGenerating}
-                    className="mt-1 w-full py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                    className="mt-1 w-full min-h-[38px] py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 transition"
                   >
-                    {isBatchGenerating ? <Loader2 size={13} className="animate-spin" /> : <Printer size={13} />} Download Class PDF
+                    {isBatchGenerating ? <Loader2 size={13} className="animate-spin shrink-0" /> : <Printer size={13} className="shrink-0" />}
+                    <span className="truncate">Download Class PDF</span>
                   </button>
                 </div>
               </div>
 
               {/* Student Report Cards Preview Grid */}
-              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredStudents.map((st) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 min-w-0">
+                {paginatedStudents.map((st) => {
                   const isCommentBased = currentClass?.usesScores === false || st.usesScores === false || st.isCommentBased === true
 
                   return (
-                    <div
+                    <article
                       key={st.id}
-                      className="p-5 rounded-2xl border border-slate-200 bg-white space-y-4 shadow-sm hover:shadow-md transition"
+                      className="min-w-0 p-4 sm:p-5 rounded-2xl border border-slate-200 bg-white space-y-3.5 sm:space-y-4 shadow-sm hover:shadow-md transition flex flex-col justify-between"
                     >
-                      <div className="flex items-center justify-between border-b border-slate-100 pb-3 gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex flex-wrap items-start sm:items-center justify-between border-b border-slate-100 pb-3 gap-2 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
                             className="w-10 h-10 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 flex items-center justify-center font-black text-xs text-white"
                             style={{ backgroundColor: schoolBranding?.primaryColor || '#0f172a' }}
@@ -1511,7 +1670,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                               (st.firstName?.[0] || st.studentName?.[0] || 'S').toUpperCase()
                             )}
                           </div>
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <h4 className="font-bold text-sm text-slate-900 truncate">{st.studentName}</h4>
                             <p className="text-[11px] font-mono text-slate-400 truncate">
                               {st.admissionNo} • {st.className}
@@ -1519,12 +1678,12 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                           </div>
                         </div>
                         {isCommentBased ? (
-                          <span className="px-2.5 py-0.5 rounded text-xs font-black border bg-emerald-100 text-emerald-800 border-emerald-200">
+                          <span className="px-2 py-0.5 rounded text-[11px] sm:text-xs font-black border bg-emerald-100 text-emerald-800 border-emerald-200 shrink-0 max-w-full">
                             Qualitative Report
                           </span>
                         ) : (resolvedStage || assessmentStage) === 'FULL' ? (
                           <span
-                            className={`px-2.5 py-0.5 rounded text-xs font-black border ${
+                            className={`px-2 py-0.5 rounded text-[11px] sm:text-xs font-black border shrink-0 max-w-full ${
                               st.grade === 'A'
                                 ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
                                 : st.grade === 'B'
@@ -1537,27 +1696,27 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                             Grade {st.grade}
                           </span>
                         ) : (
-                          <span className="px-2.5 py-0.5 rounded text-xs font-black border bg-amber-100 text-amber-800 border-amber-200">
+                          <span className="px-2 py-0.5 rounded text-[11px] sm:text-xs font-black border bg-amber-100 text-amber-800 border-amber-200 shrink-0 max-w-full truncate">
                             {resolvedStage || assessmentStage} • Grade {st.grade || '-'}
                           </span>
                         )}
                       </div>
 
                       {isCommentBased ? (
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="p-2.5 bg-emerald-50/70 rounded-xl border border-emerald-200/80">
-                            <span className="text-[10px] text-emerald-700 block font-bold">
+                        <div className="grid grid-cols-2 gap-2 text-xs min-w-0">
+                          <div className="min-w-0 p-2.5 bg-emerald-50/70 rounded-xl border border-emerald-200/80">
+                            <span className="text-[10px] text-emerald-700 block font-bold truncate">
                               ASSESSMENT SYSTEM
                             </span>
-                            <span className="font-bold text-emerald-950 text-xs">
+                            <span className="font-bold text-emerald-950 text-xs block leading-snug">
                               Developmental Domains
                             </span>
                           </div>
-                          <div className="p-2.5 bg-blue-50/70 rounded-xl border border-blue-200/80">
-                            <span className="text-[10px] text-blue-700 block font-bold">
+                          <div className="min-w-0 p-2.5 bg-blue-50/70 rounded-xl border border-blue-200/80">
+                            <span className="text-[10px] text-blue-700 block font-bold truncate">
                               EVALUATED DOMAINS
                             </span>
-                            <span className="font-bold text-blue-950 text-xs">
+                            <span className="font-bold text-blue-950 text-xs block leading-snug">
                               {st.subjectComments && st.subjectComments.length > 0
                                 ? `${st.subjectComments.length} Domains Recorded`
                                 : 'Milestones Active'}
@@ -1565,9 +1724,9 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                           </div>
                         </div>
                       ) : (
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/80">
-                            <span className="text-[10px] text-slate-400 block font-bold">
+                        <div className="grid grid-cols-2 gap-2 text-xs min-w-0">
+                          <div className="min-w-0 p-2.5 bg-slate-50 rounded-xl border border-slate-200/80">
+                            <span className="text-[10px] text-slate-400 block font-bold truncate">
                               {(resolvedStage || assessmentStage) === 'COMBINED_CA'
                                 ? `CA AVERAGE (${st.rawAverage ?? '-'}${maxTotal ? `/${maxTotal}` : ''})`
                                 : (resolvedStage || assessmentStage) === 'FULL'
@@ -1578,15 +1737,15 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                               {st.average}%
                             </span>
                           </div>
-                          <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200/80">
-                            <span className="text-[10px] text-slate-400 block font-bold">
+                          <div className="min-w-0 p-2.5 bg-slate-50 rounded-xl border border-slate-200/80">
+                            <span className="text-[10px] text-slate-400 block font-bold truncate">
                               {(resolvedStage || assessmentStage) === 'FULL'
                                 ? st.showPosition === false || rankingType === 'hidden'
                                   ? 'TOTAL SCORE'
                                   : 'CLASS RANK'
                                 : 'STAGE STATUS'}
                             </span>
-                            <span className="font-bold text-indigo-700 text-sm">
+                            <span className="font-bold text-indigo-700 text-xs sm:text-sm block leading-snug">
                               {(resolvedStage || assessmentStage) === 'FULL'
                                 ? st.showPosition === false || rankingType === 'hidden'
                                   ? `${st.totalMarks ?? 0} pts`
@@ -1601,7 +1760,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
 
                       {/* Observed Domains Snippet (For Comment-Based Classes) */}
                       {isCommentBased && st.subjectComments && st.subjectComments.length > 0 && (
-                        <div className="space-y-1 pt-1 border-t border-slate-100">
+                        <div className="space-y-1 pt-1 border-t border-slate-100 min-w-0">
                           <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
                             Observed Domains & Competencies:
                           </span>
@@ -1609,20 +1768,20 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                             {st.subjectComments.map((sc) => (
                               <span
                                 key={sc.id || sc.subjectId}
-                                className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1"
+                                className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 max-w-full"
                               >
-                                <span>{sc.subjectName}:</span>
-                                <span className="font-black text-emerald-950">{sc.ratingLabel || `Level ${sc.rating}`}</span>
+                                <span className="truncate">{sc.subjectName}:</span>
+                                <span className="font-black text-emerald-950 shrink-0">{sc.ratingLabel || `Level ${sc.rating}`}</span>
                               </span>
                             ))}
                           </div>
                         </div>
                       )}
 
-                      <div className="space-y-1.5 text-[11px] text-slate-600">
-                        <p className="flex items-center justify-between">
-                          <strong className="text-slate-700">Attendance Log:</strong>
-                          <span className="font-mono font-semibold text-slate-800">{st.attendanceDays}</span>
+                      <div className="space-y-1.5 text-[11px] text-slate-600 min-w-0">
+                        <p className="flex items-center justify-between gap-2 min-w-0">
+                          <strong className="text-slate-700 shrink-0">Attendance Log:</strong>
+                          <span className="font-mono font-semibold text-slate-800 truncate">{st.attendanceDays}</span>
                         </p>
                         <p className="truncate text-slate-500">
                           <strong className="text-slate-700">Teacher:</strong> {st.teacherComment || 'Pending assessment remarks.'}
@@ -1634,30 +1793,105 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                         )}
                       </div>
 
-                      <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2">
+                      <footer className="pt-2.5 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-3 gap-2 min-w-0">
                         <button
                           type="button"
                           onClick={() => setPreviewStudent(st)}
-                          className="py-2.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
+                          title="Preview & Edit Report Card"
+                          className="min-w-0 min-h-[44px] sm:min-h-[38px] py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-[11px] transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
                         >
-                          <Eye size={13} /> Preview & Edit
+                          <Eye size={14} className="shrink-0" />
+                          <span className="truncate">Preview</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDownloadSinglePdf(st)}
                           disabled={downloadingStudentId === st.id}
-                          className="py-2.5 px-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
+                          title="Download Report Card PDF"
+                          className="min-w-0 min-h-[44px] sm:min-h-[38px] py-2 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs sm:text-[11px] transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
                         >
                           {downloadingStudentId === st.id ? (
-                            <Loader2 size={13} className="animate-spin" />
+                            <Loader2 size={14} className="animate-spin shrink-0" />
                           ) : (
-                            <Download size={13} />
+                            <Download size={14} className="shrink-0" />
                           )}
-                          {isCommentBased ? 'PDF Report' : assessmentStage === 'FULL' ? 'PDF Report' : `${assessmentStage} PDF`}
+                          <span className="truncate">
+                            {isCommentBased ? 'PDF Report' : assessmentStage === 'FULL' ? 'PDF Report' : `${assessmentStage} PDF`}
+                          </span>
                         </button>
-                      </div>
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSendWhatsApp(st)}
+                          disabled={sendingWhatsappStudentId === st.id}
+                          title={
+                            st.parentPhone
+                              ? `Send report card via WhatsApp to ${st.parentName || 'Parent'} (${st.parentPhone})`
+                              : 'No parent WhatsApp/phone number linked'
+                          }
+                          className={`col-span-2 sm:col-span-1 min-w-0 min-h-[44px] sm:min-h-[38px] py-2 px-2.5 rounded-xl font-bold text-xs sm:text-[11px] transition flex items-center justify-center gap-1.5 shadow-2xs ${
+                            st.parentPhone
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50'
+                              : 'bg-slate-100 hover:bg-slate-200 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {sendingWhatsappStudentId === st.id ? (
+                            <Loader2 size={14} className="animate-spin shrink-0" />
+                          ) : (
+                            <MessageCircle size={14} className="shrink-0" />
+                          )}
+                          <span className="truncate">WhatsApp</span>
+                        </button>
+                      </footer>
+                    </article>
                   )
                 })}
+              </div>
+
+              {/* Pagination Controls */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-3.5 sm:px-4 py-3 bg-white rounded-2xl border border-slate-200/80 shadow-2xs min-w-0">
+                <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2.5 sm:gap-3 text-xs font-semibold text-slate-600">
+                  <div className="flex items-center gap-1.5">
+                    <span>Cards per page:</span>
+                    <select
+                      aria-label="Cards per page"
+                      value={pageSize}
+                      onChange={e => setPageSize(Number(e.target.value))}
+                      className="min-h-[36px] sm:min-h-0 px-2 py-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
+                    >
+                      <option value={9}>9</option>
+                      <option value={12}>12</option>
+                      <option value={18}>18</option>
+                      <option value={24}>24</option>
+                      <option value={36}>36</option>
+                    </select>
+                  </div>
+                  <span>
+                    Showing <strong className="text-slate-900">{pageStart}</strong>–<strong className="text-slate-900">{pageEnd}</strong> of{' '}
+                    <strong className="text-slate-900">{filteredStudents.length}</strong> students
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="inline-flex items-center justify-center gap-1 min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition"
+                  >
+                    <ChevronLeft size={14} /> Prev
+                  </button>
+                  <div className="px-3 py-1.5 text-xs font-black text-slate-800 bg-slate-100 rounded-xl text-center">
+                    Page {safePage} of {totalPages}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="inline-flex items-center justify-center gap-1 min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition"
+                  >
+                    Next <ChevronRight size={14} />
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -1809,14 +2043,14 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                 />
               </div>
 
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
                 <p className="text-[11px] text-slate-400 font-medium">
                   Saving will update the official student record stored in the database.
                 </p>
                 <button
                   onClick={handleSaveCommentary}
                   disabled={isSavingComment}
-                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs transition cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs shrink-0"
                 >
                   {isSavingComment ? (
                     <Loader2 size={14} className="animate-spin" />
@@ -2453,14 +2687,14 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                 </div>
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-black text-slate-900 uppercase tracking-wider">
                   Generated Class Remarks ({batchGeneratedRemarks.length} Students)
                 </h4>
                 <button
                   onClick={handleBatchGenerateAi}
                   disabled={isBatchGenerating}
-                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   {isBatchGenerating ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
                   Regenerate Class Remarks
@@ -2532,11 +2766,11 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
               )}
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+            <div className="p-4 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="text-xs text-slate-500 font-medium">
                 {batchGeneratedRemarks.length} student records ready for batch authorization.
               </span>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   onClick={() => setShowBatchAiModal(false)}
                   className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200 rounded-xl transition cursor-pointer"
@@ -2546,7 +2780,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                 <button
                   onClick={handleBatchSaveAllRemarks}
                   disabled={isBatchSaving || batchGeneratedRemarks.length === 0}
-                  className="px-6 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black rounded-2xl shadow-xs transition flex items-center gap-2 cursor-pointer"
+                  className="flex-1 sm:flex-initial px-4 sm:px-6 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-black rounded-2xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {isBatchSaving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
                   Approve & Sync All to Official Report Cards

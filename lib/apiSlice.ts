@@ -362,12 +362,14 @@ export const endpoints = {
     officeTransactionVoid: (id: number) => `${BASE_URL}/admin/finances/office-transactions/${id}/void`,
     schoolBank: `${BASE_URL}/admin/finances/school-bank`,
     comprehensiveReports: `${BASE_URL}/admin/reports/comprehensive`,
+    reportStudentRecords: (query = '') => `${BASE_URL}/admin/reports/student-records${query}`,
     reportAttendanceAnalytics: (query = '') => `${BASE_URL}/admin/reports/attendance-analytics${query}`,
     reportFinancialAging: (query = '') => `${BASE_URL}/admin/reports/financial-aging${query}`,
     reportAdmissionsFunnel: (query = '') => `${BASE_URL}/admin/reports/admissions-funnel${query}`,
-    reportInventoryValuation: `${BASE_URL}/admin/reports/inventory-valuation`,
+    reportInventoryValuation: (query = '') => `${BASE_URL}/admin/reports/inventory-valuation${query}`,
     reportStaffAttendanceAudit: (query = '') => `${BASE_URL}/admin/reports/staff-attendance-audit${query}`,
-    reportExportCsv: (type: string) => `${BASE_URL}/admin/reports/export-csv?type=${type}`,
+    reportExportCsv: (type: string, query = '') =>
+      `${BASE_URL}/admin/reports/export-csv?type=${encodeURIComponent(type)}${query ? `&${query}` : ''}`,
     systemSettings: `${BASE_URL}/admin/settings`,
     classTeacherSignatures: `${BASE_URL}/admin/settings/class-signatures`,
     academicSessions: `${BASE_URL}/admin/sessions`,
@@ -409,6 +411,7 @@ export const endpoints = {
         if (termId) params.append('termId', String(termId))
         return `${BASE_URL}/admin/report-cards/export-pdf?${params.toString()}`
       },
+      sendWhatsApp: `${BASE_URL}/admin/report-cards/send-whatsapp`,
       exportBatchPdf: (classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, sessionId?: number, stage?: string, termId?: number) => {
         const params = new URLSearchParams({
           classId: String(classId),
