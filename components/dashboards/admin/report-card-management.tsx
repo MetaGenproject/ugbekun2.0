@@ -613,22 +613,28 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
           releaseFull: res.releaseFull,
           termId: res.termId,
         })
+        setClasses(prev =>
+          prev.map(c =>
+            activeScope === 'all' || c.id === selectedClassId
+              ? { ...c, isPublished: res.isPublished }
+              : c
+          )
+        )
         setShowPublishConfirmModal(false)
+        setIsTogglingPublish(false)
 
-        // Refresh classrooms and student preview records in parallel
-        if (selectedSessionId) {
-          await fetchClasses(selectedSessionId, selectedTermId)
-        } else {
-          await fetchClasses(undefined, selectedTermId)
-        }
-        if (selectedClassId && selectedSectionId) {
-          await fetchStudents(selectedClassId, selectedSectionId, selectedSessionId || undefined, assessmentStage, selectedTermId)
-          await fetchPublishStatus(selectedSessionId || undefined, selectedClassId, selectedTermId)
-        }
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('branch-settings-updated'))
         }
         toast.success(res.message || 'Report card publication state updated successfully!')
+
+        // Refresh classrooms & student preview records in background so the UI responds immediately
+        void Promise.all([
+          fetchClasses(selectedSessionId || undefined, selectedTermId),
+          selectedClassId && selectedSectionId
+            ? fetchStudents(selectedClassId, selectedSectionId, selectedSessionId || undefined, assessmentStage, selectedTermId)
+            : Promise.resolve(),
+        ]).catch(() => undefined)
       }
     } catch (err: any) {
       toast.error(err.message || 'Failed to update publication status.')
@@ -1474,7 +1480,11 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
             <span className="text-xs font-bold text-slate-500 shrink-0">Term:</span>
             <select
               value={selectedTermId}
-              onChange={e => setSelectedTermId(Number(e.target.value))}
+              onChange={e => {
+                const newTerm = Number(e.target.value)
+                setSelectedTermId(newTerm)
+                fetchClasses(selectedSessionId || undefined, newTerm)
+              }}
               className="w-full sm:w-auto min-w-0 max-w-full min-h-[40px] sm:min-h-0 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-slate-50 text-slate-800"
             >
               <option value={1}>1st Term</option>
@@ -2391,9 +2401,48 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                     <button
                       key={t}
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         setSelectedTermId(t)
-                        fetchPublishStatus(selectedSessionId || undefined, selectedClassId || undefined, t)
+                        fetchClasses(selectedSessionId || undefined, t)
+                        try {
+                          const statusRes = await apiSlice.get<{
+                            success: boolean
+                            isPublished: boolean
+                            releaseCa1: boolean
+                            releaseCa2: boolean
+                            releaseCombinedCa?: boolean
+                            releaseExam: boolean
+                            releaseFull: boolean
+                            termId?: number
+                          }>(
+                            endpoints.admin.reportCards.publishStatus(
+                              selectedSessionId || undefined,
+                              selectedClassId || undefined,
+                              t,
+                              selectedSectionId || undefined
+                            )
+                          )
+                          if (statusRes.success) {
+                            const active = Boolean(statusRes.isPublished)
+                            setIsPublished(active)
+                            setPubDetails({
+                              isPublished: active,
+                              releaseCa1: Boolean(statusRes.releaseCa1),
+                              releaseCa2: Boolean(statusRes.releaseCa2),
+                              releaseCombinedCa: Boolean(statusRes.releaseCombinedCa),
+                              releaseExam: Boolean(statusRes.releaseExam),
+                              releaseFull: Boolean(statusRes.releaseFull),
+                              termId: statusRes.termId || t,
+                            })
+                            setModalReleaseCa1(active && Boolean(statusRes.releaseCa1))
+                            setModalReleaseCa2(active && Boolean(statusRes.releaseCa2))
+                            setModalReleaseCombinedCa(active && Boolean(statusRes.releaseCombinedCa))
+                            setModalReleaseExam(active && Boolean(statusRes.releaseExam))
+                            setModalReleaseFull(active && Boolean(statusRes.releaseFull))
+                          }
+                        } catch {
+                          // fallback handled by effect
+                        }
                       }}
                       className={`flex-1 sm:flex-initial px-3 py-1.5 rounded-xl text-xs font-bold transition text-center ${
                         selectedTermId === t

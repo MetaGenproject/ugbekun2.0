@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
         { success: false, message: data?.message || 'Token is invalid or expired.' },
         { status: response.status || 401 }
       )
-      if (response.status === 401) applyAuthCookie(res, null, request)
+      if (response.status === 401 || response.status === 403) applyAuthCookie(res, null, request)
       return res
     }
     const res = NextResponse.json(data)

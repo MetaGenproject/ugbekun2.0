@@ -24,6 +24,9 @@ import {
   Clock,
   Settings,
   TrendingUp,
+  Power,
+  PowerOff,
+  Search,
 } from 'lucide-react'
 import { AddSchoolForm } from './add-school-form'
 import { EditBranchForm, type BranchDetails } from './edit-branch-form'
@@ -296,6 +299,10 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
   const [editingBranch, setEditingBranch] = useState<BranchDetails | null>(null)
   const [deletingBranch, setDeletingBranch] = useState<BranchDetails | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [statusTargetBranch, setStatusTargetBranch] = useState<BranchDetails | null>(null)
+  const [isTogglingStatus, setIsTogglingStatus] = useState(false)
+  const [branchSearch, setBranchSearch] = useState('')
+  const [branchStatusFilter, setBranchStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
   const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
 
@@ -550,6 +557,37 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
       setActionMessage(err instanceof Error ? err.message : 'Failed to delete branch')
     } finally {
       setIsDeleting(false)
+    }
+  }
+
+  const handleToggleBranchStatus = async () => {
+    if (!statusTargetBranch) return
+    setIsTogglingStatus(true)
+    setActionMessage(null)
+    setBranchesError(null)
+    const nextActive = !statusTargetBranch.active
+    try {
+      const res = await apiSlice.post<{ success: boolean; message: string; data: BranchDetails }>(
+        endpoints.superadmin.toggleBranchStatus(statusTargetBranch.id),
+        { active: nextActive }
+      )
+      if (res.data) {
+        setBranches((prev) => prev.map((b) => (b.id === res.data.id ? res.data : b)))
+      } else {
+        setBranches((prev) => prev.map((b) => (b.id === statusTargetBranch.id ? { ...b, active: nextActive } : b)))
+      }
+      setActionMessage(
+        res.message ||
+          (nextActive
+            ? `Branch "${statusTargetBranch.name}" activated.`
+            : `Branch "${statusTargetBranch.name}" deactivated.`)
+      )
+      setStatusTargetBranch(null)
+    } catch (err) {
+      setBranchesError(err instanceof Error ? err.message : 'Failed to update branch activation status')
+      setStatusTargetBranch(null)
+    } finally {
+      setIsTogglingStatus(false)
     }
   }
 
@@ -860,12 +898,27 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
         </>
       )}
 
-      {activeSection === 'manage-branches' && (
+      {activeSection === 'manage-branches' && (() => {
+        const activeCount = branches.filter((b) => b.active).length
+        const inactiveCount = branches.length - activeCount
+        const q = branchSearch.trim().toLowerCase()
+        const filteredBranches = branches.filter((b) => {
+          if (branchStatusFilter === 'active' && !b.active) return false
+          if (branchStatusFilter === 'inactive' && b.active) return false
+          if (!q) return true
+          return (
+            b.name.toLowerCase().includes(q) ||
+            (b.code && b.code.toLowerCase().includes(q)) ||
+            (b.adminName && b.adminName.toLowerCase().includes(q))
+          )
+        })
+
+        return (
         <>
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <h2 className="text-xl font-extrabold text-slate-900">Manage Branches</h2>
-              <p className="text-sm text-slate-500">Browse, edit, export, or remove tenant school branches.</p>
+              <p className="text-sm text-slate-500">Browse, edit, activate/deactivate, export, or remove tenant school branches.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -893,6 +946,55 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
             </div>
           </div>
 
+          {/* Search & Activation Filter Strip */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white p-3 shadow-xs">
+            <div className="relative flex-1 max-w-md">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={branchSearch}
+                onChange={(e) => setBranchSearch(e.target.value)}
+                placeholder="Search school name, code, or admin..."
+                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-sm text-slate-800 focus:outline-none focus:bg-white focus:border-blue-500 transition"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setBranchStatusFilter('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  branchStatusFilter === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                All ({branches.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBranchStatusFilter('active')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  branchStatusFilter === 'active'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                }`}
+              >
+                Active ({activeCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setBranchStatusFilter('inactive')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  branchStatusFilter === 'inactive'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                }`}
+              >
+                Deactivated ({inactiveCount})
+              </button>
+            </div>
+          </div>
+
           {branchesError && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 font-medium">
               Could not load branch list: {branchesError}
@@ -902,8 +1004,12 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
           <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm overflow-x-auto">
             {isLoadingBranches ? (
               <div className="p-8 text-center text-slate-500">Loading branches...</div>
-            ) : branches.length === 0 ? (
-              <div className="p-8 text-center text-slate-500">No branches found yet. Add a new school branch to begin.</div>
+            ) : filteredBranches.length === 0 ? (
+              <div className="p-8 text-center text-slate-500">
+                {branches.length === 0
+                  ? 'No branches found yet. Add a new school branch to begin.'
+                  : 'No school branches match your current filter.'}
+              </div>
             ) : (
               <Table className="border-separate border-spacing-0">
                 <TableHeader>
@@ -921,8 +1027,8 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {branches.map((branch) => (
-                    <TableRow key={branch.id}>
+                  {filteredBranches.map((branch) => (
+                    <TableRow key={branch.id} className={!branch.active ? 'bg-rose-50/30' : undefined}>
                       <TableCell className="font-semibold text-slate-900">{branch.name}</TableCell>
                       <TableCell>{branch.code || '—'}</TableCell>
                       <TableCell>{branch.students.toLocaleString()}</TableCell>
@@ -932,12 +1038,26 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
                       <TableCell>{branch.adminName || '—'}</TableCell>
                       <TableCell>{[branch.city, branch.state].filter(Boolean).join(', ') || branch.address || '—'}</TableCell>
                       <TableCell>
-                        <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${branch.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>
-                          {branch.active ? 'Active' : 'Inactive'}
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${branch.active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${branch.active ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+                          {branch.active ? 'Active' : 'Deactivated'}
                         </span>
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setStatusTargetBranch(branch)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                              branch.active
+                                ? 'border-amber-200 text-amber-700 bg-amber-50/60 hover:bg-amber-100'
+                                : 'border-emerald-200 text-emerald-700 bg-emerald-50/60 hover:bg-emerald-100'
+                            }`}
+                            title={branch.active ? 'Deactivate school logins' : 'Activate school logins'}
+                          >
+                            {branch.active ? <PowerOff size={14} /> : <Power size={14} />}
+                            {branch.active ? 'Deactivate' : 'Activate'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => setEditingBranch(branch)}
@@ -961,12 +1081,13 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
                     </TableRow>
                   ))}
                 </TableBody>
-                <TableCaption>{branches.length} branch{branches.length === 1 ? '' : 'es'} displayed.</TableCaption>
+                <TableCaption>{filteredBranches.length} of {branches.length} branch{branches.length === 1 ? '' : 'es'} displayed.</TableCaption>
               </Table>
             )}
           </div>
         </>
-      )}
+        )
+      })()}
 
       {activeSection === 'subscriptions' && (
         <>
@@ -1444,6 +1565,56 @@ export function SuperAdminDashboard({ user, activeSection: activeSectionProp }: 
           }}
         />
       )}
+
+      <AlertDialog
+        open={!!statusTargetBranch}
+        onOpenChange={(open) => !open && !isTogglingStatus && setStatusTargetBranch(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {statusTargetBranch?.active ? 'Deactivate school branch?' : 'Activate school branch?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {statusTargetBranch?.active ? (
+                <>
+                  Deactivating <strong>{statusTargetBranch?.name}</strong> will immediately block all
+                  login credentials (Admins, Proprietors, Teachers, Staff, Parents, and Students) from
+                  signing in or accessing active portals until you reactivate this school.
+                </>
+              ) : (
+                <>
+                  Activating <strong>{statusTargetBranch?.name}</strong> will immediately restore portal
+                  sign-in access for all active user credentials belonging to this school.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isTogglingStatus}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isTogglingStatus}
+              onClick={(e) => {
+                e.preventDefault()
+                handleToggleBranchStatus()
+              }}
+              className={
+                statusTargetBranch?.active
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }
+            >
+              {isTogglingStatus
+                ? statusTargetBranch?.active
+                  ? 'Deactivating...'
+                  : 'Activating...'
+                : statusTargetBranch?.active
+                  ? 'Deactivate School'
+                  : 'Activate School'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!deletingBranch} onOpenChange={(open) => !open && !isDeleting && setDeletingBranch(null)}>
         <AlertDialogContent>

@@ -50,6 +50,7 @@ export const endpoints = {
     branches: `${BASE_URL}/superadmin/branches`,
     addBranch: `${BASE_URL}/superadmin/branches`,
     branch: (id: number) => `${BASE_URL}/superadmin/branches/${id}`,
+    toggleBranchStatus: (id: number) => `${BASE_URL}/superadmin/branches/${id}/toggle-status`,
     branchLandingPage: (branchId: number | string) => `${BASE_URL}/superadmin/branches/${branchId}/landing-page`,
     uploadLandingPageMedia: (branchId: number | string) => `${BASE_URL}/superadmin/branches/${branchId}/landing-page/upload-media`,
     domains: `${BASE_URL}/superadmin/domains`,
@@ -429,11 +430,12 @@ export const endpoints = {
       aiComments: `${BASE_URL}/admin/report-cards/ai-comments`,
       togglePublish: `${BASE_URL}/admin/report-cards/toggle-publish`,
       positionSettings: `${BASE_URL}/admin/report-cards/position-settings`,
-      publishStatus: (sessionId?: number, classId?: number, termId?: number) => {
+      publishStatus: (sessionId?: number, classId?: number, termId?: number, sectionId?: number) => {
         const params = new URLSearchParams()
         if (sessionId) params.append('sessionId', String(sessionId))
         if (classId) params.append('classId', String(classId))
         if (termId) params.append('termId', String(termId))
+        if (sectionId) params.append('sectionId', String(sectionId))
         const qs = params.toString()
         return `${BASE_URL}/admin/report-cards/publish-status${qs ? `?${qs}` : ''}`
       },
