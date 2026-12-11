@@ -635,16 +635,26 @@ export function BrandedReportCardPreview({
     if (row.absent) return '-'
     const map = row.componentScores || {}
     const candidates = [comp.code, comp.key, comp.label, comp.name].filter(Boolean) as string[]
+    let hasExplicitKey = false
     for (const cand of candidates) {
-      if (map[cand] !== undefined && map[cand] !== null) {
-        return map[cand] as string | number
+      if (Object.prototype.hasOwnProperty.call(map, cand)) {
+        hasExplicitKey = true
+        if (map[cand] !== undefined && map[cand] !== null && String(map[cand]).trim() !== '') {
+          return map[cand] as string | number
+        }
       }
       const upper = cand.toUpperCase()
       for (const [k, v] of Object.entries(map)) {
-        if (k.toUpperCase() === upper && v !== undefined && v !== null) {
-          return v as string | number
+        if (k.toUpperCase() === upper) {
+          hasExplicitKey = true
+          if (v !== undefined && v !== null && String(v).trim() !== '') {
+            return v as string | number
+          }
         }
       }
+    }
+    if (hasExplicitKey || Object.keys(map).length > 0) {
+      return '-'
     }
     const cat = String(comp.category || '').toUpperCase()
     if (cat === 'EXAM' && (row.theoryMark !== undefined || row.examScore !== undefined)) {
@@ -657,27 +667,9 @@ export function BrandedReportCardPreview({
   }
 
   const getEffectiveRowMax = (r: BrandedReportSubjectRow): number => {
+    if (resolvedMaxTotal > 0) return resolvedMaxTotal
     const explicitMax = Number(r.maxMarks) || 0
-    const baseMax = explicitMax > 0 ? explicitMax : resolvedMaxTotal || 100
-    if (explicitMax > 0 && resolvedMaxTotal > 0 && explicitMax < resolvedMaxTotal) {
-      return explicitMax
-    }
-    if (resolvedComponents.length > 0) {
-      let recMax = 0
-      let hasAnyComp = false
-      for (let cIdx = 0; cIdx < resolvedComponents.length; cIdx++) {
-        const comp = resolvedComponents[cIdx]
-        const val = getComponentScoreValue(r, comp, cIdx)
-        if (val !== '-' && val !== '' && !isNaN(Number(val))) {
-          recMax += Number(comp.maxMarks) || 0
-          hasAnyComp = true
-        }
-      }
-      if (hasAnyComp && recMax > 0) {
-        return recMax
-      }
-    }
-    return baseMax
+    return explicitMax > 0 ? explicitMax : 100
   }
 
   const validRows = rows.filter(
