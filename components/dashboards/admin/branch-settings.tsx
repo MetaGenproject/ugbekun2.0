@@ -113,6 +113,7 @@ export function BranchSettings({ user }: { user?: { id?: number; username?: stri
   const [classMatrixSearch, setClassMatrixSearch] = useState('')
   const [showClassMatrix, setShowClassMatrix] = useState(false)
   const [autoPublishReportCards, setAutoPublishReportCards] = useState(true)
+  const [reportCardColorMode, setReportCardColorMode] = useState<'color' | 'grayscale'>('color')
   const [primaryColor, setPrimaryColor] = useState('#0f172a')
   const [secondaryColor, setSecondaryColor] = useState('#0284c7')
   const [idCardTheme, setIdCardTheme] = useState('EMERALD_MODERN')
@@ -178,6 +179,7 @@ export function BranchSettings({ user }: { user?: { id?: number; username?: stri
           setDefaultTeacherSignatureUrl(rawTeacherSig)
         }
 
+        setReportCardColorMode(res.data.reportCardColorMode === 'grayscale' ? 'grayscale' : 'color')
         setResumptionDate(res.data.resumptionDate || '')
 
         const rawFees = res.data.nextTermFees || ''
@@ -494,6 +496,7 @@ export function BranchSettings({ user }: { user?: { id?: number; username?: stri
         resumptionDate,
         nextTermFees: payloadNextTermFees,
         autoPublishReportCards,
+        reportCardColorMode,
         primaryColor,
         secondaryColor,
         idCardTheme,
@@ -1630,6 +1633,60 @@ export function BranchSettings({ user }: { user?: { id?: number; username?: stri
                     <option value="CYAN_DYNAMIC">Cyan Dynamic (Ocean Teal & Cyan Glow)</option>
                     <option value="GOLDEN_ELEGANCE">Golden Elegance (Bronze & Amber Gold)</option>
                   </select>
+                </div>
+
+                {/* Default Report Card Print Color Mode */}
+                <div className="pt-2 border-t border-slate-200/70">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-bold text-slate-700 block">
+                      Default Report Card Print Mode
+                    </label>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
+                      {reportCardColorMode === 'grayscale' ? 'B&W Toner-Saver' : 'Color Branded'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setReportCardColorMode('color')}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                        reportCardColorMode === 'color'
+                          ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600/30'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-white shadow-xs shrink-0"
+                          style={{ background: `linear-gradient(135deg, ${primaryColor}, ${secondaryColor})` }}
+                        />
+                        <span className="text-xs font-extrabold text-slate-900">Full Color Branded</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Uses school header banners &amp; palette badges.
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReportCardColorMode('grayscale')}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                        reportCardColorMode === 'grayscale'
+                          ? 'border-slate-900 bg-slate-100 ring-1 ring-slate-900/20'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-slate-900 shrink-0" />
+                        <span className="text-xs font-extrabold text-slate-900">B&amp;W (Toner-Saver)</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        White headers, dark outlines, crisp black text &amp; grayscale photos.
+                      </p>
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1.5">
+                    Sets the school-wide default for Report Card previews &amp; PDF downloads. Admins, teachers, students, and parents can still switch Color / B&amp;W per print.
+                  </p>
                 </div>
               </div>
             </div>

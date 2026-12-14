@@ -399,7 +399,7 @@ export const endpoints = {
         if (termId) params.append('termId', String(termId))
         return `${BASE_URL}/admin/report-cards/students?${params.toString()}`
       },
-      exportPdf: (studentId: number, classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, sessionId?: number, stage?: string, termId?: number) => {
+      exportPdf: (studentId: number, classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, sessionId?: number, stage?: string, termId?: number, colorMode?: 'color' | 'grayscale') => {
         const params = new URLSearchParams({
           studentId: String(studentId),
           classId: String(classId),
@@ -410,10 +410,11 @@ export const endpoints = {
         if (sessionId) params.append('sessionId', String(sessionId))
         if (stage) params.append('stage', stage)
         if (termId) params.append('termId', String(termId))
+        if (colorMode) params.append('colorMode', colorMode)
         return `${BASE_URL}/admin/report-cards/export-pdf?${params.toString()}`
       },
       sendWhatsApp: `${BASE_URL}/admin/report-cards/send-whatsapp`,
-      exportBatchPdf: (classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, sessionId?: number, stage?: string, termId?: number) => {
+      exportBatchPdf: (classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, sessionId?: number, stage?: string, termId?: number, colorMode?: 'color' | 'grayscale') => {
         const params = new URLSearchParams({
           classId: String(classId),
           sectionId: String(sectionId),
@@ -423,6 +424,7 @@ export const endpoints = {
         if (sessionId) params.append('sessionId', String(sessionId))
         if (stage) params.append('stage', stage)
         if (termId) params.append('termId', String(termId))
+        if (colorMode) params.append('colorMode', colorMode)
         return `${BASE_URL}/admin/report-cards/export-batch-pdf?${params.toString()}`
       },
       commentary: `${BASE_URL}/admin/report-cards/commentary`,
@@ -548,12 +550,12 @@ export const endpoints = {
     onlineExamSubmissions: (examId: number) => `${BASE_URL}/teacher/online-exams/${examId}/submissions`,
     gradeHomework: (submissionId: number) => `${BASE_URL}/teacher/homeworks/submissions/${submissionId}/grade`,
     gradeOnlineExam: (submissionId: number) => `${BASE_URL}/teacher/online-exams/submissions/${submissionId}/grade`,
-    exportPdf: (studentId: number, classId: number, sectionId: number, rankingType: string, rankingLimit?: number, stage?: string, sessionId?: number) =>
-      `${BASE_URL}/teacher/report-cards/export-pdf?studentId=${studentId}&classId=${classId}&sectionId=${sectionId}&rankingType=${rankingType}${rankingLimit ? `&rankingLimit=${rankingLimit}` : ''}${stage ? `&stage=${encodeURIComponent(stage)}` : ''}${sessionId ? `&sessionId=${sessionId}` : ''}`,
+    exportPdf: (studentId: number, classId: number, sectionId: number, rankingType: string, rankingLimit?: number, stage?: string, sessionId?: number, colorMode?: 'color' | 'grayscale') =>
+      `${BASE_URL}/teacher/report-cards/export-pdf?studentId=${studentId}&classId=${classId}&sectionId=${sectionId}&rankingType=${rankingType}${rankingLimit ? `&rankingLimit=${rankingLimit}` : ''}${stage ? `&stage=${encodeURIComponent(stage)}` : ''}${sessionId ? `&sessionId=${sessionId}` : ''}${colorMode ? `&colorMode=${colorMode}` : ''}`,
     exportReportCardPdf: (
       studentId: number,
       examId?: number,
-      extra?: { classId?: number | string; sectionId?: number | string; stage?: string; sessionId?: number | string }
+      extra?: { classId?: number | string; sectionId?: number | string; stage?: string; sessionId?: number | string; colorMode?: 'color' | 'grayscale' }
     ) => {
       const p = new URLSearchParams({ studentId: String(studentId), rankingType: 'full' })
       if (examId) p.set('examId', String(examId))
@@ -561,10 +563,11 @@ export const endpoints = {
       if (extra?.sectionId) p.set('sectionId', String(extra.sectionId))
       if (extra?.stage) p.set('stage', String(extra.stage))
       if (extra?.sessionId) p.set('sessionId', String(extra.sessionId))
+      if (extra?.colorMode) p.set('colorMode', extra.colorMode)
       return `${BASE_URL}/teacher/report-cards/export-pdf?${p.toString()}`
     },
-    exportBatchPdf: (classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, stage?: string, sessionId?: number) =>
-      `${BASE_URL}/teacher/report-cards/export-batch-pdf?classId=${classId}&sectionId=${sectionId}&rankingType=${rankingType}&rankingLimit=${rankingLimit}${stage ? `&stage=${encodeURIComponent(stage)}` : ''}${sessionId ? `&sessionId=${sessionId}` : ''}`,
+    exportBatchPdf: (classId: number, sectionId: number, rankingType = 'full', rankingLimit = 3, stage?: string, sessionId?: number, colorMode?: 'color' | 'grayscale') =>
+      `${BASE_URL}/teacher/report-cards/export-batch-pdf?classId=${classId}&sectionId=${sectionId}&rankingType=${rankingType}&rankingLimit=${rankingLimit}${stage ? `&stage=${encodeURIComponent(stage)}` : ''}${sessionId ? `&sessionId=${sessionId}` : ''}${colorMode ? `&colorMode=${colorMode}` : ''}`,
     gradebookSheet: `${BASE_URL}/teacher/gradebook/sheet`,
     gradebookSaveSingle: `${BASE_URL}/teacher/gradebook/save-single`,
     gradebookBatchSave: `${BASE_URL}/teacher/gradebook/batch-save`,
@@ -633,7 +636,7 @@ export const endpoints = {
     exportPdf: (
       rankingType: string,
       rankingLimit?: number,
-      filters?: { sessionId?: number; classId?: number; termId?: number; stage?: string }
+      filters?: { sessionId?: number; classId?: number; termId?: number; stage?: string; colorMode?: 'color' | 'grayscale' }
     ) => {
       const sp = new URLSearchParams({ rankingType })
       if (rankingLimit) sp.set('rankingLimit', String(rankingLimit))
@@ -641,6 +644,7 @@ export const endpoints = {
       if (filters?.classId) sp.set('classId', String(filters.classId))
       if (filters?.termId) sp.set('termId', String(filters.termId))
       if (filters?.stage) sp.set('stage', filters.stage)
+      if (filters?.colorMode) sp.set('colorMode', filters.colorMode)
       return `${BASE_URL}/student/grades/export-pdf?${sp.toString()}`
     },
     events: `${BASE_URL}/student/events`,
@@ -683,7 +687,7 @@ export const endpoints = {
       studentId: number,
       rankingType: string,
       rankingLimit?: number,
-      filters?: { sessionId?: number; classId?: number; termId?: number; stage?: string }
+      filters?: { sessionId?: number; classId?: number; termId?: number; stage?: string; colorMode?: 'color' | 'grayscale' }
     ) => {
       const sp = new URLSearchParams({ rankingType })
       if (rankingLimit) sp.set('rankingLimit', String(rankingLimit))
@@ -691,6 +695,7 @@ export const endpoints = {
       if (filters?.classId) sp.set('classId', String(filters.classId))
       if (filters?.termId) sp.set('termId', String(filters.termId))
       if (filters?.stage) sp.set('stage', filters.stage)
+      if (filters?.colorMode) sp.set('colorMode', filters.colorMode)
       return `${BASE_URL}/parent/child/${studentId}/export-pdf?${sp.toString()}`
     },
     childInvoices: (studentId: number) => `${BASE_URL}/parent/child/${studentId}/invoices`,

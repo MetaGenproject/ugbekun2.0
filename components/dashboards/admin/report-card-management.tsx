@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   FileText,
   Sparkles,
@@ -185,6 +185,12 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
   const [isBatchGeneratingPdf, setIsBatchGeneratingPdf] = useState(false)
   const [downloadingStudentId, setDownloadingStudentId] = useState<number | null>(null)
   const [sendingWhatsappStudentId, setSendingWhatsappStudentId] = useState<number | null>(null)
+  const [colorMode, setColorMode] = useState<'color' | 'grayscale'>('color')
+  const hasManualColorModeRef = useRef(false)
+  const handleSelectColorMode = (mode: 'color' | 'grayscale') => {
+    hasManualColorModeRef.current = true
+    setColorMode(mode)
+  }
 
   // Assessment Stage Filter & Term Selection
   const [assessmentStage, setAssessmentStage] = useState<string>('FULL')
@@ -682,6 +688,9 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
         }
         if (res.schoolBranding) {
           setSchoolBranding(res.schoolBranding)
+          if (!hasManualColorModeRef.current) {
+            setColorMode(res.schoolBranding.reportCardColorMode === 'grayscale' ? 'grayscale' : 'color')
+          }
           if (res.schoolBranding.rankingType) {
             setRankingType(res.schoolBranding.showPosition === false ? 'hidden' : res.schoolBranding.rankingType)
           }
@@ -762,11 +771,15 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
   }
 
   // 1-Click Single PDF Report Card Download
-  const handleDownloadSinglePdf = async (st: StudentReportPreview) => {
+  const handleDownloadSinglePdf = async (
+    st: StudentReportPreview,
+    overrideColorMode?: 'color' | 'grayscale'
+  ) => {
     if (!selectedClassId || !selectedSectionId) return
     setDownloadingStudentId(st.id)
+    const activeColorMode = overrideColorMode ?? colorMode
     const stageLabel = assessmentStage === 'FULL' ? 'Terminal Report' : assessmentStage
-    toast.info(`Compiling official ${stageLabel} card for ${st.studentName}…`)
+    toast.info(`Compiling official ${stageLabel} card (${activeColorMode === 'grayscale' ? 'B&W Toner-Saver' : 'Color'}) for ${st.studentName}…`)
 
     try {
       const url = endpoints.admin.reportCards.exportPdf(
@@ -777,7 +790,8 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
         rankingLimit,
         selectedSessionId || undefined,
         assessmentStage,
-        selectedTermId
+        selectedTermId,
+        activeColorMode
       )
       const safeName = (st.lastName || 'Student').replace(/\s+/g, '_')
       const safeFirst = (st.firstName || 'Record').replace(/\s+/g, '_')
@@ -864,6 +878,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
         stage: assessmentStage,
         rankingType,
         rankingLimit,
+        colorMode,
       })
 
       if (!res?.success) {
@@ -950,7 +965,8 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
         rankingLimit,
         selectedSessionId || undefined,
         assessmentStage,
-        selectedTermId
+        selectedTermId,
+        colorMode
       )
       const safeCls = className.replace(/\s+/g, '_')
       const safeSec = sectionName.replace(/\s+/g, '_')
@@ -1555,8 +1571,36 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto min-w-0">
-          <div className="relative flex-1 min-w-0 sm:w-60 lg:flex-initial">
+        <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto min-w-0 flex-wrap sm:flex-nowrap">
+          <div
+            className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 shrink-0"
+            title="Print & PDF Color Mode (Full Color vs Toner-Saver B&W)"
+          >
+            <button
+              type="button"
+              onClick={() => handleSelectColorMode('color')}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                colorMode === 'color'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              Color
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectColorMode('grayscale')}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                colorMode === 'grayscale'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              B&amp;W
+            </button>
+          </div>
+
+          <div className="relative flex-1 min-w-0 sm:w-56 lg:flex-initial">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
             <input
               type="text"
@@ -2287,7 +2331,7 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                           onClick={async () => {
                             try {
                               toast.info(`Preparing Batch PDF for ${c.name}…`)
-                              const url = endpoints.admin.reportCards.exportBatchPdf(c.id, sec.id, 'full', 3, selectedSessionId || undefined)
+                              const url = endpoints.admin.reportCards.exportBatchPdf(c.id, sec.id, 'full', 3, selectedSessionId || undefined, undefined, undefined, colorMode)
                               await apiSlice.download(url, `Batch_${c.name.replace(/\s+/g, '_')}_${sec.name}.pdf`)
                               toast.success(`Batch report cards downloaded for ${c.name}!`)
                             } catch (e: any) {
@@ -3037,8 +3081,10 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
               maxTotal={maxTotal}
               stage={resolvedStage || assessmentStage}
               gradingRanges={gradingRanges}
+              colorMode={colorMode}
+              onColorModeChange={handleSelectColorMode}
               onClose={() => setPreviewStudent(null)}
-              onDownloadPdf={() => handleDownloadSinglePdf(previewStudent)}
+              onDownloadPdf={(cm) => handleDownloadSinglePdf(previewStudent, cm)}
               isDownloadingPdf={downloadingStudentId === previewStudent.id}
               editable
               editorRole="admin"

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   FileText,
   Table,
@@ -242,6 +242,12 @@ export function TeacherBroadReports() {
   const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [previewStudentRow, setPreviewStudentRow] = useState<TabulationRow | null>(null)
   const [downloadingStudentPdfId, setDownloadingStudentPdfId] = useState<number | null>(null)
+  const [colorMode, setColorMode] = useState<'color' | 'grayscale'>('color')
+  const hasManualColorModeRef = useRef(false)
+  const handleSelectColorMode = (mode: 'color' | 'grayscale') => {
+    hasManualColorModeRef.current = true
+    setColorMode(mode)
+  }
 
   // 1. Initial Load: Teacher's assigned classes
   useEffect(() => {
@@ -340,6 +346,9 @@ export function TeacherBroadReports() {
 
       if (res.success) {
         setReportsData(res)
+        if (!hasManualColorModeRef.current && res.schoolBranding?.reportCardColorMode) {
+          setColorMode(res.schoolBranding.reportCardColorMode === 'grayscale' ? 'grayscale' : 'color')
+        }
         if (res.sessions && res.sessions.length > 0) {
           setAvailableSessions(res.sessions)
         }
@@ -389,9 +398,13 @@ export function TeacherBroadReports() {
     }
   }, [selectedClassId, selectedSectionId, selectedSessionId, selectedTermId, selectedExamId, selectedStage])
 
-  const handleDownloadStudentReportCardPdf = async (row: TabulationRow) => {
+  const handleDownloadStudentReportCardPdf = async (
+    row: TabulationRow,
+    overrideColorMode?: 'color' | 'grayscale'
+  ) => {
     try {
       setDownloadingStudentPdfId(row.studentId)
+      const activeColorMode = overrideColorMode ?? colorMode
       const secId =
         selectedSectionId ||
         String(currentSections[0]?.id || classSummary.sectionId || 1)
@@ -403,6 +416,7 @@ export function TeacherBroadReports() {
           sectionId: secId,
           stage: reportsData?.stage || selectedStage || selectedExamId,
           sessionId: selectedSessionId || reportsData?.sessionId,
+          colorMode: activeColorMode,
         }
       )
       const safeName = (row.name || 'Student').replace(/\s+/g, '_')
@@ -938,7 +952,34 @@ export function TeacherBroadReports() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3 w-full md:w-auto print:hidden">
+                <div className="flex items-center gap-3 w-full md:w-auto print:hidden flex-wrap">
+                  <div
+                    className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 shrink-0"
+                    title="Switch between Full Color and Toner-Saver Black & White report cards"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectColorMode('color')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        colorMode === 'color'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      Color
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectColorMode('grayscale')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        colorMode === 'grayscale'
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      B&amp;W
+                    </button>
+                  </div>
                   <button
                     onClick={() => setShowScoresAsGrades(!showScoresAsGrades)}
                     className="h-9 px-3 text-xs font-bold rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition flex items-center gap-1.5 cursor-pointer"
@@ -2051,8 +2092,10 @@ export function TeacherBroadReports() {
                 maxPercentage: r.maxPercentage ?? r.maxScore,
                 remark: r.remark,
               }))}
+              colorMode={colorMode}
+              onColorModeChange={handleSelectColorMode}
               onClose={() => setPreviewStudentRow(null)}
-              onDownloadPdf={() => handleDownloadStudentReportCardPdf(previewStudentRow)}
+              onDownloadPdf={(cm) => handleDownloadStudentReportCardPdf(previewStudentRow, cm)}
               isDownloadingPdf={downloadingStudentPdfId === previewStudentRow.studentId}
               editable
               editorRole="teacher"

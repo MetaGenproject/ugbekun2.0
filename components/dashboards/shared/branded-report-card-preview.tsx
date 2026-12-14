@@ -35,6 +35,7 @@ export interface SchoolReportBranding {
   classTeacherName: string | null
   classTeacherSignatureUrl: string | null
   autoPublishReportCards: boolean
+  reportCardColorMode?: 'color' | 'grayscale'
   branchCode: string
   showPosition?: boolean
   rankingType?: 'full' | 'topn' | 'hidden'
@@ -135,8 +136,10 @@ interface BrandedReportCardPreviewProps {
   maxTotal?: number | null
   stage?: string
   gradingRanges?: GradingRangeItem[] | null
+  colorMode?: 'color' | 'grayscale'
+  onColorModeChange?: (mode: 'color' | 'grayscale') => void
   onClose?: () => void
-  onDownloadPdf?: () => void
+  onDownloadPdf?: (colorMode: 'color' | 'grayscale') => void
   isDownloadingPdf?: boolean
   editable?: boolean
   editorRole?: 'admin' | 'teacher'
@@ -245,7 +248,7 @@ function deduplicateSubjectRows(
   const map = new Map<string, BrandedReportSubjectRow>()
 
   for (const row of rawRows) {
-    const key = String(row.subjectId || row.subjectCode || row.subjectName || row.id || '')
+    const key = String(row.subjectId || row.subjectName || row.subjectCode || row.id || '')
       .trim()
       .toUpperCase()
     if (!key) continue
@@ -320,6 +323,8 @@ export function BrandedReportCardPreview({
   maxTotal,
   stage = 'FULL',
   gradingRanges,
+  colorMode: colorModeProp,
+  onColorModeChange,
   onClose,
   onDownloadPdf,
   isDownloadingPdf = false,
@@ -329,8 +334,34 @@ export function BrandedReportCardPreview({
 }: BrandedReportCardPreviewProps) {
   const sheetRef = useRef<HTMLDivElement>(null)
 
+  const defaultSchoolColorMode: 'color' | 'grayscale' =
+    branding?.reportCardColorMode === 'grayscale' ? 'grayscale' : 'color'
+  const [internalColorMode, setInternalColorMode] = useState<'color' | 'grayscale'>(
+    colorModeProp ?? defaultSchoolColorMode
+  )
+  useEffect(() => {
+    if (colorModeProp === undefined) {
+      setInternalColorMode(branding?.reportCardColorMode === 'grayscale' ? 'grayscale' : 'color')
+    }
+  }, [colorModeProp, branding?.reportCardColorMode])
+
+  const activeColorMode: 'color' | 'grayscale' = colorModeProp ?? internalColorMode
+  const isTonerSaver = activeColorMode === 'grayscale'
+  const handleSelectColorMode = (nextMode: 'color' | 'grayscale') => {
+    if (colorModeProp === undefined) {
+      setInternalColorMode(nextMode)
+    }
+    onColorModeChange?.(nextMode)
+  }
+
   const primaryColor = branding?.primaryColor || '#1e3a8a'
   const secondaryColor = branding?.secondaryColor || '#0284c7'
+  const effectivePrimary = isTonerSaver ? '#111827' : primaryColor
+  const effectiveSecondary = isTonerSaver ? '#334155' : secondaryColor
+  const cardBorderColor = isTonerSaver ? '#94a3b8' : '#e2e8f0'
+  const grayFilterStyle: React.CSSProperties | undefined = isTonerSaver
+    ? { filter: 'grayscale(100%) contrast(1.12)' }
+    : undefined
   const schoolName = branding?.schoolName || 'Ugbekun Schools'
   const branchCode = branding?.branchCode || 'MAIN'
   const tagline = branding?.tagline || ''
@@ -825,6 +856,33 @@ export function BrandedReportCardPreview({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center p-0.5 rounded-xl bg-slate-800 border border-slate-700"
+            title="Switch between Full Color and Toner-Saver Black & White preview/print/PDF"
+          >
+            <button
+              type="button"
+              onClick={() => handleSelectColorMode('color')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                !isTonerSaver
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Color
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectColorMode('grayscale')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                isTonerSaver
+                  ? 'bg-slate-200 text-slate-950 shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              B&amp;W
+            </button>
+          </div>
           {editable && onSaveRemarksAndSettings && (
             <button
               type="button"
@@ -848,17 +906,17 @@ export function BrandedReportCardPreview({
           {onDownloadPdf && (
             <button
               type="button"
-              onClick={onDownloadPdf}
+              onClick={() => onDownloadPdf(activeColorMode)}
               disabled={isDownloadingPdf}
               className="px-3.5 py-1.5 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-60"
-              style={{ backgroundColor: secondaryColor }}
+              style={{ backgroundColor: isTonerSaver ? '#334155' : secondaryColor }}
             >
               {isDownloadingPdf ? (
                 <Loader2 size={13} className="animate-spin" />
               ) : (
                 <Download size={13} />
               )}
-              Download A4 PDF
+              {isTonerSaver ? 'Download B&W PDF' : 'Download A4 PDF'}
             </button>
           )}
           {onClose && (
@@ -1096,21 +1154,33 @@ export function BrandedReportCardPreview({
             {/* BAND 1: BRANDED INSTITUTIONAL HEADER BANNER (MATCHES PDF drawBrandedReportHeader) */}
             <div className="w-full overflow-hidden">
               <div
-                className="px-3 py-2 text-white flex items-center justify-between gap-3"
-                style={{ backgroundColor: primaryColor, minHeight: '90px' }}
+                className={`px-3 py-2 flex items-center justify-between gap-3 ${
+                  isTonerSaver
+                    ? 'bg-white text-[#0f172a] border border-b-0 border-[#111827]'
+                    : 'text-white'
+                }`}
+                style={{
+                  backgroundColor: isTonerSaver ? '#ffffff' : primaryColor,
+                  minHeight: '90px',
+                }}
               >
                 {/* Left: School Logo Box */}
-                <div className="w-[68px] h-[68px] rounded-[6px] bg-white p-1 flex items-center justify-center shrink-0">
+                <div
+                  className={`w-[68px] h-[68px] rounded-[6px] bg-white p-1 flex items-center justify-center shrink-0 ${
+                    isTonerSaver ? 'border border-[#cbd5e1]' : ''
+                  }`}
+                >
                   {logoUrl ? (
                     <img
                       src={logoUrl}
                       alt={schoolName}
                       className="max-w-full max-h-full object-contain"
+                      style={grayFilterStyle}
                     />
                   ) : (
                     <span
                       className="font-black text-lg tracking-tight"
-                      style={{ color: primaryColor }}
+                      style={{ color: effectivePrimary }}
                     >
                       {schoolInitials}
                     </span>
@@ -1119,48 +1189,88 @@ export function BrandedReportCardPreview({
 
                 {/* Center: School Name, Motto, Address, Contact & Report Subtitle on distinct lines */}
                 <div className="flex-1 min-w-0 text-left leading-tight space-y-[2px]">
-                  <h1 className="text-[16px] font-bold uppercase tracking-tight text-white truncate">
+                  <h1
+                    className={`text-[16px] font-bold uppercase tracking-tight truncate ${
+                      isTonerSaver ? 'text-[#0f172a]' : 'text-white'
+                    }`}
+                  >
                     {schoolName}
                   </h1>
                   {tagline && (
-                    <p className="text-[10px] italic text-[#e0f2fe] truncate">
+                    <p
+                      className={`text-[10px] italic truncate ${
+                        isTonerSaver ? 'text-[#334155]' : 'text-[#e0f2fe]'
+                      }`}
+                    >
                       &ldquo;{tagline}&rdquo;
                     </p>
                   )}
                   {address && (
-                    <p className="text-[9.2px] text-[#f1f5f9] truncate">{address}</p>
+                    <p
+                      className={`text-[9.2px] truncate ${
+                        isTonerSaver ? 'text-[#475569]' : 'text-[#f1f5f9]'
+                      }`}
+                    >
+                      {address}
+                    </p>
                   )}
                   {contactLine && (
-                    <p className="text-[9px] text-[#e2e8f0] truncate">{contactLine}</p>
+                    <p
+                      className={`text-[9px] truncate ${
+                        isTonerSaver ? 'text-[#475569]' : 'text-[#e2e8f0]'
+                      }`}
+                    >
+                      {contactLine}
+                    </p>
                   )}
-                  <p className="text-[10px] font-bold text-white uppercase tracking-wide pt-[2px] truncate">
+                  <p
+                    className={`text-[10px] font-bold uppercase tracking-wide pt-[2px] truncate ${
+                      isTonerSaver ? 'text-[#111827]' : 'text-white'
+                    }`}
+                  >
                     {reportSubtitle}
                   </p>
                 </div>
 
                 {/* Right: Term, Session, Branch & Issued Date */}
                 <div className="shrink-0 text-right leading-snug">
-                  <p className="text-[11.5px] font-bold uppercase text-white">
+                  <p
+                    className={`text-[11.5px] font-bold uppercase ${
+                      isTonerSaver ? 'text-[#0f172a]' : 'text-white'
+                    }`}
+                  >
                     {branding?.currentTerm || 'FIRST TERM'}
                   </p>
-                  <p className="text-[9.8px] text-[#e2e8f0] mt-0.5">
+                  <p
+                    className={`text-[9.8px] mt-0.5 ${
+                      isTonerSaver ? 'text-[#334155]' : 'text-[#e2e8f0]'
+                    }`}
+                  >
                     Session: {branding?.academicSession || '2025/2026'}
                   </p>
-                  <p className="text-[9.8px] text-[#e2e8f0]">Branch: {branchCode}</p>
-                  <p className="text-[9.8px] text-[#e2e8f0]">
+                  <p className={`text-[9.8px] ${isTonerSaver ? 'text-[#334155]' : 'text-[#e2e8f0]'}`}>
+                    Branch: {branchCode}
+                  </p>
+                  <p className={`text-[9.8px] ${isTonerSaver ? 'text-[#334155]' : 'text-[#e2e8f0]'}`}>
                     Issued: {new Date().toLocaleDateString('en-GB')}
                   </p>
                 </div>
               </div>
-              <div className="h-[4px] w-full" style={{ backgroundColor: secondaryColor }} />
+              <div
+                className={isTonerSaver ? 'h-[3px] w-full' : 'h-[4px] w-full'}
+                style={{ backgroundColor: isTonerSaver ? '#111827' : secondaryColor }}
+              />
             </div>
 
             {/* BAND 2: STUDENT BIO WITH RIGHT-ALIGNED PASSPORT PHOTO (MATCHES PDF drawStudentBioWithPhoto) */}
-            <div className="relative border border-[#e2e8f0] bg-white flex items-center justify-between px-3 py-2">
-              {/* Left 4pt Secondary Color Accent Bar */}
+            <div
+              className="relative border bg-white flex items-center justify-between px-3 py-2"
+              style={{ borderColor: cardBorderColor }}
+            >
+              {/* Left Accent Bar */}
               <div
                 className="absolute left-0 top-0 bottom-0 w-[5px]"
-                style={{ backgroundColor: secondaryColor }}
+                style={{ backgroundColor: isTonerSaver ? '#111827' : secondaryColor }}
               />
 
               {/* Column 1: Student Name, Admission No, Class & Arm, Gender/DOB */}
@@ -1197,7 +1307,7 @@ export function BrandedReportCardPreview({
               <div className="flex-1 px-3 space-y-1 text-[10.5px]">
                 <div className="flex items-baseline">
                   <span className="w-[100px] shrink-0 text-[#475569]">Overall Average:</span>
-                  <span className="font-bold text-[11.5px]" style={{ color: primaryColor }}>
+                  <span className="font-bold text-[11.5px]" style={{ color: effectivePrimary }}>
                     {student.isCommentBased ? 'Qualitative Rubric' : `${computedAvg}%`}
                   </span>
                 </div>
@@ -1222,16 +1332,20 @@ export function BrandedReportCardPreview({
               </div>
 
               {/* Far Right: Student Passport Photo Frame */}
-              <div className="w-[68px] h-[68px] rounded-[5px] bg-[#f8fafc] border border-[#e2e8f0] p-[2px] flex items-center justify-center shrink-0 overflow-hidden">
+              <div
+                className="w-[68px] h-[68px] rounded-[5px] bg-[#f8fafc] border p-[2px] flex items-center justify-center shrink-0 overflow-hidden"
+                style={{ borderColor: cardBorderColor }}
+              >
                 {student.photo ? (
                   <img
                     src={student.photo}
                     alt={student.studentName}
                     className="w-full h-full object-cover rounded-[3px]"
+                    style={grayFilterStyle}
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center text-center">
-                    <span className="font-bold text-sm" style={{ color: primaryColor }}>
+                    <span className="font-bold text-sm" style={{ color: effectivePrimary }}>
                       {studentInitials}
                     </span>
                     <span className="text-[7.5px] text-[#475569] uppercase">PHOTO</span>
@@ -1245,7 +1359,7 @@ export function BrandedReportCardPreview({
               <div className="flex items-baseline justify-between mb-1">
                 <h2
                   className="text-[11.5px] font-bold uppercase tracking-tight"
-                  style={{ color: primaryColor }}
+                  style={{ color: effectivePrimary }}
                 >
                   {student.isCommentBased
                     ? '1. LEARNING DOMAINS & QUALITATIVE OBSERVATIONS'
@@ -1262,11 +1376,18 @@ export function BrandedReportCardPreview({
               {student.isCommentBased &&
                 student.subjectComments &&
                 student.subjectComments.length > 0 ? (
-                <table className="w-full text-[10px] border-collapse border border-[#e2e8f0]">
+                <table
+                  className="w-full text-[10px] border-collapse border"
+                  style={{ borderColor: cardBorderColor }}
+                >
                   <thead>
                     <tr
-                      className="text-white font-bold uppercase text-[9.5px]"
-                      style={{ backgroundColor: primaryColor }}
+                      className={`font-bold uppercase text-[9.5px] ${
+                        isTonerSaver
+                          ? 'bg-[#f1f5f9] text-[#0f172a] border-b-2 border-[#111827]'
+                          : 'text-white'
+                      }`}
+                      style={isTonerSaver ? undefined : { backgroundColor: primaryColor }}
                     >
                       <th className="py-1.5 px-2 text-left w-[30%]">LEARNING DOMAIN / SUBJECT</th>
                       <th className="py-1.5 px-2 text-left">TEACHER QUALITATIVE OBSERVATION</th>
@@ -1277,15 +1398,19 @@ export function BrandedReportCardPreview({
                     {student.subjectComments.map((item, idx) => (
                       <tr
                         key={item.id || idx}
-                        className={`border-b border-[#e2e8f0] ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'
-                          }`}
+                        className={`border-b ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'}`}
+                        style={{ borderColor: cardBorderColor }}
                       >
                         <td className="py-1.5 px-2 font-bold text-[#0f172a]">{item.subjectName}</td>
                         <td className="py-1.5 px-2 text-[#475569]">{item.comment}</td>
                         <td className="py-1.5 px-2 text-center">
                           <span
-                            className="inline-block px-2 py-0.5 rounded text-[9px] font-bold text-white"
-                            style={{ backgroundColor: primaryColor }}
+                            className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold ${
+                              isTonerSaver
+                                ? 'bg-[#f1f5f9] text-[#0f172a] border border-[#111827]'
+                                : 'text-white'
+                            }`}
+                            style={isTonerSaver ? undefined : { backgroundColor: primaryColor }}
                           >
                             {item.ratingLabel || `${item.rating} / 5`}
                           </span>
@@ -1295,11 +1420,18 @@ export function BrandedReportCardPreview({
                   </tbody>
                 </table>
               ) : (
-                <table className="w-full text-[10px] border-collapse border border-[#e2e8f0]">
+                <table
+                  className="w-full text-[10px] border-collapse border"
+                  style={{ borderColor: cardBorderColor }}
+                >
                   <thead>
                     <tr
-                      className="text-white font-bold uppercase text-[9.2px]"
-                      style={{ backgroundColor: primaryColor }}
+                      className={`font-bold uppercase text-[9.2px] ${
+                        isTonerSaver
+                          ? 'bg-[#f1f5f9] text-[#0f172a] border-b-2 border-[#111827]'
+                          : 'text-white'
+                      }`}
+                      style={isTonerSaver ? undefined : { backgroundColor: primaryColor }}
                     >
                       <th className="py-1.5 px-1.5 text-left w-[56px]">CODE</th>
                       <th className="py-1.5 px-2 text-left">SUBJECT</th>
@@ -1348,8 +1480,8 @@ export function BrandedReportCardPreview({
                       return (
                         <tr
                           key={r.id || idx}
-                          className={`border-b border-[#e2e8f0] ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'
-                            }`}
+                          className={`border-b ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'}`}
+                          style={{ borderColor: cardBorderColor }}
                         >
                           <td
                             className={`${rowPadClass} px-1.5 font-bold text-[#0f172a] text-[9.5px] truncate`}
@@ -1378,7 +1510,7 @@ export function BrandedReportCardPreview({
                           </td>
                           <td
                             className={`${rowPadClass} px-1.5 text-center font-bold`}
-                            style={{ color: primaryColor }}
+                            style={{ color: effectivePrimary }}
                           >
                             {r.absent ? 'ABS' : rowGrade}
                           </td>
@@ -1397,8 +1529,8 @@ export function BrandedReportCardPreview({
                       return (
                         <tr
                           key={`filler-${fIdx}`}
-                          className={`border-b border-[#e2e8f0] ${rowIdx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'
-                            }`}
+                          className={`border-b ${rowIdx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'}`}
+                          style={{ borderColor: cardBorderColor }}
                         >
                           <td className={`${rowPadClass} px-1.5 text-transparent select-none`}>-</td>
                           <td className={`${rowPadClass} px-2 text-transparent select-none`}>-</td>
@@ -1420,8 +1552,12 @@ export function BrandedReportCardPreview({
                   </tbody>
                   <tfoot>
                     <tr
-                      className="bg-[#eff6ff] border-t border-[#e2e8f0] font-bold text-[9.6px]"
-                      style={{ color: primaryColor }}
+                      className={`font-bold text-[9.6px] ${
+                        isTonerSaver
+                          ? 'bg-[#f1f5f9] border-t-2 border-[#111827] text-[#0f172a]'
+                          : 'bg-[#eff6ff] border-t border-[#e2e8f0]'
+                      }`}
+                      style={isTonerSaver ? undefined : { color: primaryColor }}
                     >
                       <td colSpan={2 + resolvedComponents.length} className="py-1.5 px-1.5 uppercase">
                         CUMULATIVE PERFORMANCE SUMMARY
@@ -1453,7 +1589,7 @@ export function BrandedReportCardPreview({
               <div className="flex items-baseline justify-between mb-1">
                 <h2
                   className="text-[11.5px] font-bold uppercase tracking-tight"
-                  style={{ color: primaryColor }}
+                  style={{ color: effectivePrimary }}
                 >
                   2. PSYCHOMOTOR &amp; AFFECTIVE DOMAIN ASSESSMENT
                 </h2>
@@ -1464,11 +1600,18 @@ export function BrandedReportCardPreview({
 
               <div className="grid grid-cols-2 gap-3">
                 {/* Left Table: Psychomotor Skills Assessment */}
-                <table className="w-full text-[9.6px] border-collapse border border-[#e2e8f0]">
+                <table
+                  className="w-full text-[9.6px] border-collapse border"
+                  style={{ borderColor: cardBorderColor }}
+                >
                   <thead>
                     <tr
-                      className="text-white font-bold uppercase text-[9px]"
-                      style={{ backgroundColor: primaryColor }}
+                      className={`font-bold uppercase text-[9px] ${
+                        isTonerSaver
+                          ? 'bg-[#f1f5f9] text-[#0f172a] border-b-2 border-[#111827]'
+                          : 'text-white'
+                      }`}
+                      style={isTonerSaver ? undefined : { backgroundColor: primaryColor }}
                     >
                       <th className="py-1 px-2 text-left">PSYCHOMOTOR SKILLS ASSESSMENT</th>
                       <th className="py-1 px-2 text-right">SCALE (1-5) &amp; RATING</th>
@@ -1480,8 +1623,8 @@ export function BrandedReportCardPreview({
                       return (
                         <tr
                           key={trait.key}
-                          className={`border-b border-[#e2e8f0] ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'
-                            }`}
+                          className={`border-b ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'}`}
+                          style={{ borderColor: cardBorderColor }}
                         >
                           <td className="py-1 px-2 font-bold text-[#0f172a]">{trait.label}</td>
                           <td className="py-1 px-2 text-right whitespace-nowrap">
@@ -1491,11 +1634,18 @@ export function BrandedReportCardPreview({
                                 return (
                                   <span
                                     key={n}
-                                    className={`w-[15px] h-[13px] rounded-[2px] text-[8px] font-bold inline-flex items-center justify-center border ${active
-                                      ? 'text-white border-transparent'
-                                      : 'text-[#94a3b8] border-[#cbd5e1] bg-white'
-                                      }`}
-                                    style={active ? { backgroundColor: primaryColor } : undefined}
+                                    className={`w-[15px] h-[13px] rounded-[2px] text-[8px] font-bold inline-flex items-center justify-center border ${
+                                      active
+                                        ? isTonerSaver
+                                          ? 'bg-white text-[#111827] border-[#111827]'
+                                          : 'text-white border-transparent'
+                                        : 'text-[#94a3b8] border-[#cbd5e1] bg-white'
+                                    }`}
+                                    style={
+                                      active && !isTonerSaver
+                                        ? { backgroundColor: primaryColor }
+                                        : undefined
+                                    }
                                   >
                                     {n}
                                   </span>
@@ -1503,7 +1653,7 @@ export function BrandedReportCardPreview({
                               })}
                               <span
                                 className="ml-1.5 text-[9px] font-bold inline-block w-[68px] text-right"
-                                style={{ color: primaryColor }}
+                                style={{ color: effectivePrimary }}
                               >
                                 {meta.label}
                               </span>
@@ -1516,11 +1666,18 @@ export function BrandedReportCardPreview({
                 </table>
 
                 {/* Right Table: Affective & Behavioral Traits */}
-                <table className="w-full text-[9.6px] border-collapse border border-[#e2e8f0]">
+                <table
+                  className="w-full text-[9.6px] border-collapse border"
+                  style={{ borderColor: cardBorderColor }}
+                >
                   <thead>
                     <tr
-                      className="text-white font-bold uppercase text-[9px]"
-                      style={{ backgroundColor: secondaryColor }}
+                      className={`font-bold uppercase text-[9px] ${
+                        isTonerSaver
+                          ? 'bg-[#f1f5f9] text-[#0f172a] border-b-2 border-[#111827]'
+                          : 'text-white'
+                      }`}
+                      style={isTonerSaver ? undefined : { backgroundColor: secondaryColor }}
                     >
                       <th className="py-1 px-2 text-left">AFFECTIVE &amp; BEHAVIORAL TRAITS</th>
                       <th className="py-1 px-2 text-right">SCALE (1-5) &amp; RATING</th>
@@ -1532,8 +1689,8 @@ export function BrandedReportCardPreview({
                       return (
                         <tr
                           key={trait.key}
-                          className={`border-b border-[#e2e8f0] ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'
-                            }`}
+                          className={`border-b ${idx % 2 === 0 ? 'bg-[#f8fafc]' : 'bg-white'}`}
+                          style={{ borderColor: cardBorderColor }}
                         >
                           <td className="py-1 px-2 font-bold text-[#0f172a]">{trait.label}</td>
                           <td className="py-1 px-2 text-right whitespace-nowrap">
@@ -1543,11 +1700,18 @@ export function BrandedReportCardPreview({
                                 return (
                                   <span
                                     key={n}
-                                    className={`w-[15px] h-[13px] rounded-[2px] text-[8px] font-bold inline-flex items-center justify-center border ${active
-                                      ? 'text-white border-transparent'
-                                      : 'text-[#94a3b8] border-[#cbd5e1] bg-white'
-                                      }`}
-                                    style={active ? { backgroundColor: secondaryColor } : undefined}
+                                    className={`w-[15px] h-[13px] rounded-[2px] text-[8px] font-bold inline-flex items-center justify-center border ${
+                                      active
+                                        ? isTonerSaver
+                                          ? 'bg-white text-[#111827] border-[#111827]'
+                                          : 'text-white border-transparent'
+                                        : 'text-[#94a3b8] border-[#cbd5e1] bg-white'
+                                    }`}
+                                    style={
+                                      active && !isTonerSaver
+                                        ? { backgroundColor: secondaryColor }
+                                        : undefined
+                                    }
                                   >
                                     {n}
                                   </span>
@@ -1555,7 +1719,7 @@ export function BrandedReportCardPreview({
                               })}
                               <span
                                 className="ml-1.5 text-[9px] font-bold inline-block w-[68px] text-right"
-                                style={{ color: secondaryColor }}
+                                style={{ color: effectiveSecondary }}
                               >
                                 {meta.label}
                               </span>
@@ -1569,7 +1733,10 @@ export function BrandedReportCardPreview({
               </div>
 
               {/* Single-Line Grading & Trait Key Strip */}
-              <div className="mt-1.5 px-2.5 py-1 bg-[#f8fafc] border border-[#e2e8f0] flex items-center justify-between gap-2 text-[8.4px] font-bold leading-none">
+              <div
+                className="mt-1.5 px-2.5 py-1 bg-[#f8fafc] border flex items-center justify-between gap-2 text-[8.4px] font-bold leading-none"
+                style={{ borderColor: cardBorderColor }}
+              >
                 <span className="text-[#0f172a] truncate">GRADING KEY: {scaleSummary}</span>
                 <span className="text-[#475569] text-right shrink-0">
                   TRAIT KEY: 5(MS)=Excellent | 4(AC)=Very Good | 3(DV)=Good | 2(EM)=Fair | 1=Needs Help
@@ -1581,20 +1748,23 @@ export function BrandedReportCardPreview({
           {/* BOTTOM ANCHORED GROUP: RESUMPTION BAR + ENDORSEMENT BOXES + VERIFICATION FOOTER */}
           <div className="space-y-2 pt-2">
             {/* 1. Next Term Resumption & Fees Strip */}
-            <div className="relative bg-[#f8fafc] border border-[#e2e8f0] px-3 py-1.5 flex items-center justify-between text-[9.8px]">
+            <div
+              className="relative bg-[#f8fafc] border px-3 py-1.5 flex items-center justify-between text-[9.8px]"
+              style={{ borderColor: cardBorderColor }}
+            >
               <div
                 className="absolute left-0 top-0 bottom-0 w-[5px]"
-                style={{ backgroundColor: primaryColor }}
+                style={{ backgroundColor: effectivePrimary }}
               />
               <div className="pl-2 flex items-center gap-2">
                 <span className="font-bold uppercase text-[#475569]">NEXT TERM BEGINS:</span>
-                <span className="font-bold text-[10.5px]" style={{ color: primaryColor }}>
+                <span className="font-bold text-[10.5px]" style={{ color: effectivePrimary }}>
                   {resumptionDateVal || 'To Be Announced'}
                 </span>
               </div>
               <div className="w-[48%] flex items-center gap-2">
                 <span className="font-bold uppercase text-[#475569]">NEXT TERM SCHOOL FEES:</span>
-                <span className="font-bold text-[10.5px]" style={{ color: primaryColor }}>
+                <span className="font-bold text-[10.5px]" style={{ color: effectivePrimary }}>
                   {nextTermFeesVal || '—'}
                 </span>
               </div>
@@ -1603,11 +1773,18 @@ export function BrandedReportCardPreview({
             {/* 2. Side-by-Side Combined Remarks & Signatures Boxes */}
             <div className="grid grid-cols-2 gap-3">
               {/* Left Box: Class Teacher's Remark & Endorsement */}
-              <div className="border border-[#e2e8f0] bg-white flex flex-col justify-between min-h-[108px]">
+              <div
+                className="border bg-white flex flex-col justify-between min-h-[108px]"
+                style={{ borderColor: cardBorderColor }}
+              >
                 <div>
                   <div
-                    className="px-2.5 py-1 text-white font-bold uppercase text-[9.2px]"
-                    style={{ backgroundColor: primaryColor }}
+                    className={`px-2.5 py-1 font-bold uppercase text-[9.2px] ${
+                      isTonerSaver
+                        ? 'bg-[#f1f5f9] text-[#0f172a] border-b border-[#111827]'
+                        : 'text-white'
+                    }`}
+                    style={isTonerSaver ? undefined : { backgroundColor: primaryColor }}
                   >
                     CLASS TEACHER&apos;S REMARK &amp; ENDORSEMENT
                   </div>
@@ -1615,7 +1792,10 @@ export function BrandedReportCardPreview({
                     &ldquo;{resolvedTeacherRemark}&rdquo;
                   </p>
                 </div>
-                <div className="mx-2.5 pt-1.5 pb-1.5 border-t border-[#e2e8f0] flex items-end justify-between gap-2">
+                <div
+                  className="mx-2.5 pt-1.5 pb-1.5 border-t flex items-end justify-between gap-2"
+                  style={{ borderColor: cardBorderColor }}
+                >
                   <div>
                     <p className="text-[9.5px] font-bold uppercase text-[#0f172a] leading-tight">
                       {branding?.classTeacherName || 'CLASS TEACHER'}
@@ -1623,12 +1803,16 @@ export function BrandedReportCardPreview({
                     <p className="text-[8px] uppercase text-[#475569] mt-0.5">FORM TEACHER</p>
                   </div>
                   <div className="w-[140px] text-center">
-                    <div className="h-6 border-b border-[#e2e8f0] flex items-center justify-center overflow-hidden">
+                    <div
+                      className="h-6 border-b flex items-center justify-center overflow-hidden"
+                      style={{ borderColor: cardBorderColor }}
+                    >
                       {teacherSigVal ? (
                         <img
                           src={teacherSigVal}
                           alt="Teacher Signature"
                           className="max-h-full max-w-full object-contain"
+                          style={grayFilterStyle}
                         />
                       ) : null}
                     </div>
@@ -1640,11 +1824,18 @@ export function BrandedReportCardPreview({
               </div>
 
               {/* Right Box: Principal's / Head Teacher's Endorsement */}
-              <div className="border border-[#e2e8f0] bg-white flex flex-col justify-between min-h-[108px]">
+              <div
+                className="border bg-white flex flex-col justify-between min-h-[108px]"
+                style={{ borderColor: cardBorderColor }}
+              >
                 <div>
                   <div
-                    className="px-2.5 py-1 text-white font-bold uppercase text-[9.2px]"
-                    style={{ backgroundColor: secondaryColor }}
+                    className={`px-2.5 py-1 font-bold uppercase text-[9.2px] ${
+                      isTonerSaver
+                        ? 'bg-[#f1f5f9] text-[#0f172a] border-b border-[#111827]'
+                        : 'text-white'
+                    }`}
+                    style={isTonerSaver ? undefined : { backgroundColor: secondaryColor }}
                   >
                     PRINCIPAL&apos;S / HEAD TEACHER&apos;S ENDORSEMENT
                   </div>
@@ -1652,25 +1843,32 @@ export function BrandedReportCardPreview({
                     &ldquo;{resolvedPrincipalRemark}&rdquo;
                   </p>
                 </div>
-                <div className="mx-2.5 pt-1.5 pb-1.5 border-t border-[#e2e8f0] flex items-end justify-between gap-2">
+                <div
+                  className="mx-2.5 pt-1.5 pb-1.5 border-t flex items-end justify-between gap-2"
+                  style={{ borderColor: cardBorderColor }}
+                >
                   <div>
                     <p className="text-[9.5px] font-bold uppercase text-[#0f172a] leading-tight">
                       {principalNameVal || 'THE PRINCIPAL'}
                     </p>
                     <p
                       className="text-[8px] font-bold uppercase mt-0.5"
-                      style={{ color: secondaryColor }}
+                      style={{ color: effectiveSecondary }}
                     >
                       OFFICIAL STAMP &amp; SEAL
                     </p>
                   </div>
                   <div className="w-[140px] text-center">
-                    <div className="h-6 border-b border-[#e2e8f0] flex items-center justify-center overflow-hidden">
+                    <div
+                      className="h-6 border-b flex items-center justify-center overflow-hidden"
+                      style={{ borderColor: cardBorderColor }}
+                    >
                       {principalSigVal ? (
                         <img
                           src={principalSigVal}
                           alt="Principal Signature"
                           className="max-h-full max-w-full object-contain"
+                          style={grayFilterStyle}
                         />
                       ) : null}
                     </div>
@@ -1683,7 +1881,10 @@ export function BrandedReportCardPreview({
             </div>
 
             {/* 3. Verification Footer */}
-            <div className="pt-1 border-t border-[#e2e8f0] text-center text-[8.8px] text-[#475569]">
+            <div
+              className="pt-1 border-t text-center text-[8.8px] text-[#475569]"
+              style={{ borderColor: cardBorderColor }}
+            >
               Official A4 Academic Dossier • {schoolName} • Generated &amp; Verified on{' '}
               {new Date().toLocaleDateString('en-GB')}
             </div>

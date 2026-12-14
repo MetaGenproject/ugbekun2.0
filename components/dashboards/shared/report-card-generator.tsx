@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Award,
   Download,
@@ -104,6 +104,7 @@ export interface GeneratedStudentGradeReport {
   }
   reportCard?: Array<{
     id: number
+    subjectId?: number
     examName: string
     subjectName: string
     subjectCode: string | null
@@ -139,6 +140,7 @@ export interface ReportCardFilterParams {
   classId?: number
   termId?: number
   stage?: string
+  colorMode?: 'color' | 'grayscale'
 }
 
 export interface ReportCardChildOption {
@@ -246,6 +248,18 @@ export function ReportCardGenerator({
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null)
   const [loadingPdfPreview, setLoadingPdfPreview] = useState<boolean>(false)
   const [exportingPdf, setExportingPdf] = useState<boolean>(false)
+  const [colorMode, setColorMode] = useState<'color' | 'grayscale'>(
+    branding?.reportCardColorMode === 'grayscale' ? 'grayscale' : 'color'
+  )
+  const hasManualColorModeRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    const incomingMode =
+      generatedReport?.schoolBranding?.reportCardColorMode ?? branding?.reportCardColorMode
+    if (!hasManualColorModeRef.current && incomingMode) {
+      setColorMode(incomingMode === 'grayscale' ? 'grayscale' : 'color')
+    }
+  }, [generatedReport?.schoolBranding?.reportCardColorMode, branding?.reportCardColorMode])
 
   // Reset generated state and fetch report card options whenever student/child changes
   useEffect(() => {
@@ -428,11 +442,12 @@ export function ReportCardGenerator({
     }
   }
 
-  const loadPdfBlobPreview = async () => {
+  const loadPdfBlobPreview = async (overrideColorMode?: 'color' | 'grayscale') => {
     if (!generatedFilters) return
+    const activeColorMode = overrideColorMode ?? colorMode
     try {
       setLoadingPdfPreview(true)
-      const url = buildPdfUrl(generatedFilters)
+      const url = buildPdfUrl({ ...generatedFilters, colorMode: activeColorMode })
       const res = await fetch(url, { credentials: 'include' })
       if (!res.ok) throw new Error('Could not load PDF preview.')
       const blob = await res.blob()
@@ -448,6 +463,18 @@ export function ReportCardGenerator({
     }
   }
 
+  const handleSelectColorMode = (nextMode: 'color' | 'grayscale') => {
+    hasManualColorModeRef.current = true
+    setColorMode(nextMode)
+    setPdfBlobUrl((prev) => {
+      if (prev) window.URL.revokeObjectURL(prev)
+      return null
+    })
+    if (previewMode === 'pdf' && generatedFilters) {
+      void loadPdfBlobPreview(nextMode)
+    }
+  }
+
   const handleSwitchPreviewMode = (mode: 'document' | 'pdf') => {
     setPreviewMode(mode)
     if (mode === 'pdf' && !pdfBlobUrl) {
@@ -455,11 +482,12 @@ export function ReportCardGenerator({
     }
   }
 
-  const handleDownloadPdf = async () => {
+  const handleDownloadPdf = async (overrideColorMode?: 'color' | 'grayscale') => {
     if (!generatedFilters) return
+    const activeColorMode = overrideColorMode ?? colorMode
     try {
       setExportingPdf(true)
-      const url = buildPdfUrl(generatedFilters)
+      const url = buildPdfUrl({ ...generatedFilters, colorMode: activeColorMode })
       const res = await fetch(url, { credentials: 'include' })
       if (!res.ok) {
         const errData = await res.json().catch(() => null)
@@ -470,7 +498,8 @@ export function ReportCardGenerator({
       const a = document.createElement('a')
       a.href = downloadUrl
       const termSlug = (generatedReport?.termLabel || 'term').replace(/\s+/g, '_')
-      a.download = `ReportCard_${profile.registerNo || profile.firstName || 'Student'}_${termSlug}.pdf`
+      const modeSuffix = activeColorMode === 'grayscale' ? '_BW' : ''
+      a.download = `ReportCard_${profile.registerNo || profile.firstName || 'Student'}_${termSlug}${modeSuffix}.pdf`
       document.body.appendChild(a)
       a.click()
       a.remove()
@@ -824,6 +853,34 @@ export function ReportCardGenerator({
                 </div>
               )}
 
+              <div
+                className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80"
+                title="Switch between Full Color and Toner-Saver Black & White report card output"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectColorMode('color')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    colorMode === 'color'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Color
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectColorMode('grayscale')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    colorMode === 'grayscale'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  B&amp;W
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -835,12 +892,12 @@ export function ReportCardGenerator({
 
               <button
                 type="button"
-                onClick={handleDownloadPdf}
+                onClick={() => handleDownloadPdf()}
                 disabled={exportingPdf}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-50"
               >
                 {exportingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                <span>Download PDF</span>
+                <span>{colorMode === 'grayscale' ? 'Download B&W PDF' : 'Download PDF'}</span>
               </button>
             </div>
           </div>
@@ -860,7 +917,7 @@ export function ReportCardGenerator({
                   </div>
                   <button
                     type="button"
-                    onClick={handleDownloadPdf}
+                    onClick={() => handleDownloadPdf()}
                     disabled={exportingPdf}
                     className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 print:hidden cursor-pointer"
                   >
@@ -922,6 +979,7 @@ export function ReportCardGenerator({
                     subjectComments: subjectCommentsList,
                     reportCard: reportList.map((item) => ({
                       id: item.id,
+                      subjectId: item.subjectId,
                       subjectName: item.subjectName,
                       subjectCode: item.subjectCode || undefined,
                       cbtMark: item.cbtMark,
@@ -951,7 +1009,9 @@ export function ReportCardGenerator({
                     maxPercentage: r.maxPercentage ?? r.maxScore ?? 100,
                     remark: r.remark,
                   }))}
-                  onDownloadPdf={handleDownloadPdf}
+                  colorMode={colorMode}
+                  onColorModeChange={handleSelectColorMode}
+                  onDownloadPdf={(cm) => handleDownloadPdf(cm)}
                   isDownloadingPdf={exportingPdf}
                 />
               </div>
@@ -979,7 +1039,7 @@ export function ReportCardGenerator({
                   </p>
                   <button
                     type="button"
-                    onClick={handleDownloadPdf}
+                    onClick={() => handleDownloadPdf()}
                     className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs shadow-sm cursor-pointer"
                   >
                     Download PDF Instead
