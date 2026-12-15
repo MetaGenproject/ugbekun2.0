@@ -127,7 +127,8 @@ export const endpoints = {
     classroomStudents: (classId: number, sectionId: number) => `${BASE_URL}/admin/classroom-students?classId=${classId}&sectionId=${sectionId}`,
     removeStudentEnrollment: `${BASE_URL}/admin/classrooms/remove-student-enrollment`,
     classes: `${BASE_URL}/admin/classes`,
-    classDetail: (id: number | string) => `${BASE_URL}/admin/classes/${id}`,
+    classDetail: (id: number | string, force?: boolean) =>
+      `${BASE_URL}/admin/classes/${id}${force ? '?force=true' : ''}`,
     seedClassPreset: `${BASE_URL}/admin/classes/seed-preset`,
     toggleEcdClass: `${BASE_URL}/admin/classes/toggle-ecd`,
     toggleClassUsesScores: `${BASE_URL}/admin/classes/toggle-uses-scores`,
@@ -902,19 +903,23 @@ export const apiSlice = {
   /**
    * DELETE Request
    */
-  async delete<T = any>(url: string, options?: RequestInit): Promise<T> {
+  async delete<T = any>(
+    url: string,
+    options?: RequestInit & { suppressErrorToast?: boolean }
+  ): Promise<T> {
+    const { suppressErrorToast, ...fetchOptions } = options || {};
     const targetUrl = normalizeUrl(url);
     const response = await fetch(targetUrl, {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',
         ...getAuthHeaders(),
-        ...(options?.headers || {}),
+        ...(fetchOptions.headers || {}),
       },
       credentials: 'include',
-      ...options,
+      ...fetchOptions,
     });
-    return handleResponse<T>(response);
+    return handleResponse<T>(response, { suppressErrorToast });
   },
 
 
@@ -957,7 +962,10 @@ export const apiSlice = {
 /**
  * Standardized Response and Error Handler
  */
-async function handleResponse<T>(response: Response): Promise<T> {
+async function handleResponse<T>(
+  response: Response,
+  opts?: { suppressErrorToast?: boolean }
+): Promise<T> {
   const isJson = response.headers.get('content-type')?.includes('application/json');
   const data = isJson ? await response.json() : null;
 
@@ -974,7 +982,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
       throw new Error(errorMessage);
     }
 
-    if (!isAuthFormRequest) {
+    if (!isAuthFormRequest && !opts?.suppressErrorToast) {
       showSystemStatus(resolveHttpStatus(response.status, errorMessage));
     }
     const error: any = new Error(errorMessage);

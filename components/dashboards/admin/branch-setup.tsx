@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useId } from 'react'
 import { apiSlice, endpoints } from '@/lib/apiSlice'
 import { showSystemStatus, resolveHttpStatus } from '@/lib/systemStatus'
 import { 
@@ -70,6 +70,32 @@ interface Teacher {
   name: string
 }
 
+type SeedPresetCategory = 'nursery_primary' | 'secondary_only' | 'combined_k12'
+
+const SEED_PRESET_DETAILS: Record<
+  SeedPresetCategory,
+  { title: string; badge: string; summary: string }
+> = {
+  nursery_primary: {
+    title: 'Seed Primary School',
+    badge: 'Nursery & Primary',
+    summary:
+      'Nursery 1, Nursery 2, and Primary 1 through Primary 6 with Sections A (Gold) & B (Silver).',
+  },
+  secondary_only: {
+    title: 'Seed Secondary College',
+    badge: 'Secondary',
+    summary:
+      'JSS 1, JSS 2, JSS 3, and SSS 1 through SSS 3 with Sections A (Gold) & B (Silver).',
+  },
+  combined_k12: {
+    title: 'Seed Complete K-12',
+    badge: 'K-12 Academy',
+    summary:
+      'Nursery 1 through SSS 3 (14 classes total) with Sections A (Gold) & B (Silver).',
+  },
+}
+
 export function BranchSetup() {
   const [activeTab, setActiveTab] = useState<'classrooms' | 'subjects'>('classrooms')
 
@@ -90,10 +116,18 @@ export function BranchSetup() {
   const [isSubmittingClass, setIsSubmittingClass] = useState(false)
   const [isSubmittingSection, setIsSubmittingSection] = useState(false)
   const [isSeedingPreset, setIsSeedingPreset] = useState(false)
+  const [pendingSeedCategory, setPendingSeedCategory] = useState<SeedPresetCategory | null>(null)
+  const seedConfirmDialogRef = useRef<HTMLDialogElement>(null)
+  const seedConfirmTitleId = useId()
 
   // Modals & Editing states
   const [editingClass, setEditingClass] = useState<ClassData | null>(null)
   const [deletingClassId, setDeletingClassId] = useState<number | null>(null)
+  const [forceDeleteWarning, setForceDeleteWarning] = useState<{
+    className: string
+    message: string
+    dependencies?: Record<string, number>
+  } | null>(null)
   const [academicManagingClass, setAcademicManagingClass] = useState<ClassData | null>(null)
 
   const [editingSection, setEditingSection] = useState<SectionData | null>(null)
@@ -108,7 +142,7 @@ export function BranchSetup() {
 
   const [isActionLoading, setIsActionLoading] = useState(false)
 
-  const handleSeedPreset = async (category: 'nursery_primary' | 'secondary_only' | 'combined_k12') => {
+  const handleSeedPreset = async (category: SeedPresetCategory) => {
     try {
       setIsSeedingPreset(true)
       showSystemStatus({
@@ -135,8 +169,47 @@ export function BranchSetup() {
       showSystemStatus(resolveHttpStatus(500, err.message || 'Failed to seed class presets.'))
     } finally {
       setIsSeedingPreset(false)
+      setPendingSeedCategory(null)
     }
   }
+
+  useEffect(() => {
+    const dialog = seedConfirmDialogRef.current
+    if (!dialog) return
+    if (pendingSeedCategory) {
+      if (!dialog.open) dialog.showModal()
+    } else if (dialog.open) {
+      dialog.close()
+    }
+  }, [pendingSeedCategory])
+
+  // Light-dismiss fallback for browsers without native dialog closedBy support
+  useEffect(() => {
+    const dialog = seedConfirmDialogRef.current
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return
+
+    let pressedOutside = false
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e)
+    }
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e) && !isSeedingPreset) {
+        dialog.close()
+      }
+      pressedOutside = false
+    }
+
+    dialog.addEventListener('pointerdown', onPointerDown)
+    dialog.addEventListener('pointerup', onPointerUp)
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown)
+      dialog.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [isSeedingPreset])
 
   // Allocation state
   const [selectedClassId, setSelectedClassId] = useState<number | null>(null)
@@ -293,15 +366,26 @@ export function BranchSetup() {
   }
 
   // Delete Class
-  const handleDeleteClass = async (id: number) => {
+  const handleDeleteClass = async (id: number, force = false) => {
     setIsActionLoading(true)
     try {
-      await apiSlice.delete(endpoints.admin.classDetail(id))
+      await apiSlice.delete(endpoints.admin.classDetail(id, force), {
+        suppressErrorToast: !force,
+      })
       showNotification('success', 'Class deleted successfully!')
       setDeletingClassId(null)
+      setForceDeleteWarning(null)
       if (selectedClassId === id) setSelectedClassId(null)
       await loadClassrooms()
-    } catch (err) {
+    } catch (err: any) {
+      if (!force && err?.status === 409 && err?.data?.requiresForce) {
+        setForceDeleteWarning({
+          className: err.data.className || 'this class',
+          message: err.data.message || 'This class still has linked student or academic records.',
+          dependencies: err.data.dependencies,
+        })
+        return
+      }
       showNotification('error', err instanceof Error ? err.message : 'Failed to delete class.')
     } finally {
       setIsActionLoading(false)
@@ -668,7 +752,7 @@ export function BranchSetup() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
                   {/* Option 1: Nursery & Primary */}
                   <div
-                    onClick={() => handleSeedPreset('nursery_primary')}
+                    onClick={() => !isSeedingPreset && setPendingSeedCategory('nursery_primary')}
                     className="p-4 rounded-xl border border-cyan-500/30 bg-slate-900/80 hover:bg-slate-800/90 hover:border-cyan-400 transition cursor-pointer space-y-2 group"
                   >
                     <div className="flex items-center justify-between">
@@ -682,6 +766,7 @@ export function BranchSetup() {
                       Seeds Nursery 1, Nursery 2, Primary 1 through Primary 6 with Sections A (Gold) & B (Silver).
                     </p>
                     <button
+                      type="button"
                       disabled={isSeedingPreset}
                       className="w-full py-1.5 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1 mt-2 cursor-pointer"
                     >
@@ -692,7 +777,7 @@ export function BranchSetup() {
 
                   {/* Option 2: Secondary Only */}
                   <div
-                    onClick={() => handleSeedPreset('secondary_only')}
+                    onClick={() => !isSeedingPreset && setPendingSeedCategory('secondary_only')}
                     className="p-4 rounded-xl border border-indigo-500/30 bg-slate-900/80 hover:bg-slate-800/90 hover:border-indigo-400 transition cursor-pointer space-y-2 group"
                   >
                     <div className="flex items-center justify-between">
@@ -706,6 +791,7 @@ export function BranchSetup() {
                       Seeds JSS 1, JSS 2, JSS 3, SSS 1, SSS 2, SSS 3 with Sections A (Gold) & B (Silver).
                     </p>
                     <button
+                      type="button"
                       disabled={isSeedingPreset}
                       className="w-full py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1 mt-2 cursor-pointer"
                     >
@@ -716,7 +802,7 @@ export function BranchSetup() {
 
                   {/* Option 3: Combined K-12 */}
                   <div
-                    onClick={() => handleSeedPreset('combined_k12')}
+                    onClick={() => !isSeedingPreset && setPendingSeedCategory('combined_k12')}
                     className="p-4 rounded-xl border border-emerald-500/30 bg-slate-900/80 hover:bg-slate-800/90 hover:border-emerald-400 transition cursor-pointer space-y-2 group"
                   >
                     <div className="flex items-center justify-between">
@@ -730,6 +816,7 @@ export function BranchSetup() {
                       Full suite: Nursery 1 to SSS 3 (14 classes total) with Sections A (Gold) & B (Silver).
                     </p>
                     <button
+                      type="button"
                       disabled={isSeedingPreset}
                       className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1 mt-2 cursor-pointer"
                     >
@@ -955,6 +1042,7 @@ export function BranchSetup() {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation()
+                                    setForceDeleteWarning(null)
                                     setDeletingClassId(cls.id)
                                   }}
                                   className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 transition cursor-pointer"
@@ -1500,30 +1588,56 @@ export function BranchSetup() {
       {/* DELETE CLASS MODAL */}
       {deletingClassId !== null && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-sm w-full shadow-2xl space-y-4 text-center animate-scale-up">
-            <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-md w-full shadow-2xl space-y-4 text-center animate-scale-up">
+            <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto ${forceDeleteWarning ? 'bg-amber-100 text-amber-600' : 'bg-rose-100 text-rose-600'}`}>
               <AlertTriangle size={24} />
             </div>
             <div>
-              <h3 className="font-extrabold text-slate-900 text-base">Delete Academic Class?</h3>
-              <p className="text-xs text-slate-500 mt-1">This will permanently delete the class and unallocate linked sections and subjects.</p>
+              <h3 className="font-extrabold text-slate-900 text-base">
+                {forceDeleteWarning
+                  ? `Linked Records Found in ${forceDeleteWarning.className}`
+                  : 'Delete Academic Class?'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                {forceDeleteWarning
+                  ? forceDeleteWarning.message
+                  : 'This will permanently delete the class and unallocate linked sections and subjects.'}
+              </p>
+              {forceDeleteWarning?.dependencies && (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                  {Object.entries(forceDeleteWarning.dependencies)
+                    .filter(([, count]) => Number(count) > 0)
+                    .map(([key, count]) => (
+                      <span
+                        key={key}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                      >
+                        {count} {key.replace(/([A-Z])/g, ' $1').toLowerCase()}
+                      </span>
+                    ))}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setDeletingClassId(null)}
-                className="flex-1 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                disabled={isActionLoading}
+                onClick={() => {
+                  setDeletingClassId(null)
+                  setForceDeleteWarning(null)
+                }}
+                className="flex-1 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={() => handleDeleteClass(deletingClassId)}
+                onClick={() => handleDeleteClass(deletingClassId, Boolean(forceDeleteWarning))}
                 disabled={isActionLoading}
-                className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
               >
                 {isActionLoading ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                Confirm Delete
+                {forceDeleteWarning ? 'Force Delete Class' : 'Confirm Delete'}
               </button>
             </div>
           </div>
@@ -1890,6 +2004,85 @@ export function BranchSetup() {
           </div>
         </div>
       )}
+      {/* SEED CATEGORY CONFIRMATION DIALOG */}
+      <dialog
+        ref={seedConfirmDialogRef}
+        aria-labelledby={seedConfirmTitleId}
+        {...({ closedby: isSeedingPreset ? 'none' : 'any' } as Record<string, string>)}
+        onCancel={(e) => {
+          if (isSeedingPreset) e.preventDefault()
+        }}
+        onClose={() => {
+          const dialog = seedConfirmDialogRef.current
+          if (dialog) dialog.returnValue = ''
+          if (!isSeedingPreset) setPendingSeedCategory(null)
+        }}
+        className="m-auto p-0 bg-transparent border-0 max-w-md w-[calc(100%-2rem)] rounded-2xl shadow-2xl overflow-visible"
+      >
+        {pendingSeedCategory && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 text-left animate-scale-up">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={22} />
+                </div>
+                <div>
+                  <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-cyan-50 text-cyan-700 border border-cyan-200 mb-1">
+                    {SEED_PRESET_DETAILS[pendingSeedCategory].badge}
+                  </span>
+                  <h1 id={seedConfirmTitleId} className="font-extrabold text-slate-900 text-base leading-snug">
+                    Proceed with {SEED_PRESET_DETAILS[pendingSeedCategory].title}?
+                  </h1>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSeedingPreset}
+                onClick={() => setPendingSeedCategory(null)}
+                aria-label="Close confirmation dialog"
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer disabled:opacity-40"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-1.5 text-xs text-slate-600">
+              <p className="font-bold text-slate-800">What will be created:</p>
+              <p className="leading-relaxed">{SEED_PRESET_DETAILS[pendingSeedCategory].summary}</p>
+              {classes.length > 0 && (
+                <p className="text-[11px] text-amber-700 font-semibold pt-1">
+                  Note: Your branch already has {classes.length} existing class{classes.length === 1 ? '' : 'es'}. Only confirm if you intend to add these preset classes and sections.
+                </p>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-500">
+              If you clicked this by mistake, select <span className="font-bold text-slate-700">Cancel</span> and no classes or sections will be created.
+            </p>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                autoFocus
+                disabled={isSeedingPreset}
+                onClick={() => setPendingSeedCategory(null)}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSeedingPreset}
+                onClick={() => void handleSeedPreset(pendingSeedCategory)}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
+              >
+                {isSeedingPreset ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                <span>{isSeedingPreset ? 'Seeding...' : 'Yes, Proceed & Create'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   )
 }
