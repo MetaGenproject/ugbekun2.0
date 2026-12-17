@@ -3118,7 +3118,10 @@ export function ReportCardManagement({ allowedClassIds }: { allowedClassIds?: nu
                           teacherComment: payload.teacherComment,
                           principalComment: payload.principalComment,
                           resumptionDate: payload.resumptionDate,
-                          nextTermFees: payload.nextTermFees,
+                          nextTermFees:
+                            payload.nextTermFees !== undefined
+                              ? payload.nextTermFees
+                              : prev.nextTermFees,
                           psychomotor: payload.psychomotor
                             ? { ...prev.psychomotor, ...payload.psychomotor }
                             : prev.psychomotor,

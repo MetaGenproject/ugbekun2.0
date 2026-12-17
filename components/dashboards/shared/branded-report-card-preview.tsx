@@ -148,7 +148,7 @@ interface BrandedReportCardPreviewProps {
     teacherComment: string
     principalComment: string
     resumptionDate: string
-    nextTermFees: string
+    nextTermFees?: string
     teacherSignatureUrl?: string
     principalSignatureUrl?: string
     principalName?: string
@@ -452,12 +452,17 @@ export function BrandedReportCardPreview({
     if (!onSaveRemarksAndSettings) return
     setIsSaving(true)
     try {
+      const initialNextTermFeesVal = (student.nextTermFees || branding?.nextTermFees || '').trim()
+      const currentNextTermFeesVal = nextTermFeesVal.trim()
       await onSaveRemarksAndSettings({
         studentId: student.id,
         teacherComment: teacherCommentVal,
         principalComment: principalCommentVal,
         resumptionDate: resumptionDateVal,
-        nextTermFees: nextTermFeesVal,
+        nextTermFees:
+          currentNextTermFeesVal !== initialNextTermFeesVal
+            ? currentNextTermFeesVal
+            : undefined,
         teacherSignatureUrl: teacherSigVal || undefined,
         principalSignatureUrl: principalSigVal || undefined,
         principalName: principalNameVal || undefined,
@@ -486,6 +491,11 @@ export function BrandedReportCardPreview({
 
     const sheetHtml = sheetRef.current.outerHTML
     const printTitle = `Report_Card_${(student.studentName || 'Student').replace(/[\s,]+/g, '_')}`
+    const printRowCount = deduplicateSubjectRows(
+      student.reportCard || [],
+      Array.isArray(assessmentComponents) ? assessmentComponents : []
+    ).length
+    const isMultiPagePrint = printRowCount > 26
 
     const iframe = document.createElement('iframe')
     iframe.style.position = 'fixed'
@@ -516,7 +526,7 @@ export function BrandedReportCardPreview({
     <style>
       @page {
         size: A4 portrait;
-        margin: 0mm;
+        margin: ${isMultiPagePrint ? '6mm 0mm' : '0mm'};
       }
       * {
         -webkit-print-color-adjust: exact !important;
@@ -528,16 +538,16 @@ export function BrandedReportCardPreview({
         margin: 0 !important;
         padding: 0 !important;
         width: 210mm !important;
-        height: 297mm !important;
-        max-height: 297mm !important;
+        height: ${isMultiPagePrint ? 'auto' : '297mm'} !important;
+        max-height: ${isMultiPagePrint ? 'none' : '297mm'} !important;
         background: #ffffff !important;
-        overflow: hidden !important;
+        overflow: ${isMultiPagePrint ? 'visible' : 'hidden'} !important;
         font-family: Helvetica, Arial, ui-sans-serif, system-ui, -apple-system, sans-serif !important;
       }
       #a4-print-stage {
         width: 210mm !important;
-        height: 297mm !important;
-        overflow: hidden !important;
+        height: ${isMultiPagePrint ? 'auto' : '297mm'} !important;
+        overflow: ${isMultiPagePrint ? 'visible' : 'hidden'} !important;
         position: relative !important;
         background: #ffffff !important;
       }
@@ -545,7 +555,7 @@ export function BrandedReportCardPreview({
         width: 210mm !important;
         min-width: 210mm !important;
         max-width: 210mm !important;
-        min-height: 297mm !important;
+        min-height: ${isMultiPagePrint ? 'auto' : '297mm'} !important;
         margin: 0 !important;
         padding: 6mm 8.5mm !important;
         border: none !important;
@@ -556,24 +566,29 @@ export function BrandedReportCardPreview({
         flex-direction: column !important;
         justify-content: space-between !important;
         transform-origin: top left !important;
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
-        page-break-after: avoid !important;
+        page-break-inside: ${isMultiPagePrint ? 'auto' : 'avoid'} !important;
+        break-inside: ${isMultiPagePrint ? 'auto' : 'avoid'} !important;
+        page-break-after: ${isMultiPagePrint ? 'auto' : 'avoid'} !important;
       }
+      ${isMultiPagePrint ? `
+      thead { display: table-header-group !important; }
+      tr { page-break-inside: avoid !important; break-inside: avoid !important; }
+      ` : ''}
     </style>
   </head>
   <body>
     <div id="a4-print-stage">${sheetHtml}</div>
     <script>
       (function() {
+        var allowMultiPage = ${isMultiPagePrint ? 'true' : 'false'};
         function fitAndPrint() {
           var stage = document.getElementById('a4-print-stage');
           var sheet = document.getElementById('a4-report-card-sheet');
-          if (stage && sheet) {
+          if (!allowMultiPage && stage && sheet) {
             var targetH = stage.clientHeight || 1122;
             var actualH = sheet.scrollHeight;
             if (actualH > targetH + 4) {
-              var scale = Math.max(0.76, targetH / actualH);
+              var scale = Math.max(0.74, targetH / actualH);
               sheet.style.transform = 'scale(' + scale + ')';
               sheet.style.width = (210 / scale) + 'mm';
               sheet.style.minWidth = (210 / scale) + 'mm';
@@ -632,7 +647,7 @@ export function BrandedReportCardPreview({
       : []
 
   const rawRows = student.reportCard || []
-  const rows = deduplicateSubjectRows(rawRows, resolvedComponents).slice(0, 20)
+  const rows = deduplicateSubjectRows(rawRows, resolvedComponents)
 
   const resolvedMaxTotal =
     typeof maxTotal === 'number' && maxTotal > 0
@@ -821,7 +836,9 @@ export function BrandedReportCardPreview({
         ? 'py-[4px]'
         : effectiveRowCount <= 16
           ? 'py-[3px]'
-          : 'py-[2px]'
+          : effectiveRowCount <= 22
+            ? 'py-[2px]'
+            : 'py-[1.5px] text-[9.5px]'
 
   const scaleSummary = effectiveGradingRanges
     .slice(0, 6)
@@ -848,10 +865,10 @@ export function BrandedReportCardPreview({
             style={{ backgroundColor: secondaryColor }}
           />
           <span className="text-xs font-black tracking-wide uppercase">
-            A4 Single-Page Official Report Card
+            {rows.length > 26 ? 'Multi-Page A4 Official Report Card' : 'A4 Single-Page Official Report Card'}
           </span>
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 flex items-center gap-1">
-            <CheckCircle2 size={11} /> 1-Page A4 Exact PDF Match
+            <CheckCircle2 size={11} /> {rows.length > 26 ? `${rows.length} Subjects • PDF Parity` : '1-Page A4 Exact PDF Match'}
           </span>
         </div>
 
