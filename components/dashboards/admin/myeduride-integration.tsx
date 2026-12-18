@@ -76,6 +76,17 @@ interface OverviewMetrics {
   syncedStudentsCount: number
   apiHealth: string
   lastSyncedAt: string
+  linkedSchoolName?: string | null
+  gateCredits?: {
+    remaining_units: number
+    cost_per_scan_units: number
+    status: 'healthy' | 'low' | 'depleted'
+  } | null
+  gateDay?: {
+    gate_open: boolean
+    label?: string | null
+    reason?: string | null
+  } | null
 }
 
 interface GateLog {
@@ -251,9 +262,14 @@ export function MyEduRideIntegration() {
         {}
       )
       setSyncMessage(res.message)
-      setActionAlert(`Sync Complete: ${res.syncedCount} student profiles & guardians pushed to MyEduRide.`)
-      // Refresh overview
-      loadAllData()
+      setActionAlert(
+        res.success
+          ? res.message || `Sync Complete: ${res.syncedCount} student profiles pushed to MyEduRide.`
+          : res.message || 'Roster sync failed.'
+      )
+      if (res.success) {
+        loadAllData()
+      }
     } catch (err) {
       setActionAlert(err instanceof Error ? err.message : 'Failed to sync roster')
     } finally {
@@ -269,7 +285,9 @@ export function MyEduRideIntegration() {
     try {
       const res = await apiSlice.post<{
         success: boolean
-        log: GateLog
+        message?: string
+        gateCredits?: { units_deducted?: number; remaining_units?: number } | null
+        log?: GateLog
         studentDetails?: VerificationResult | null
       }>(endpoints.admin.myeduride.scanGate, {
         code,
@@ -278,17 +296,44 @@ export function MyEduRideIntegration() {
         verifiedBy: 'Turnstile Scanner #01'
       })
 
-      if (res.log) {
-        setGateLogs((prev) => [res.log, ...prev])
+      if (!res.success || !res.log) {
+        setActionAlert(res.message || 'Gate scan rejected by MyEduRide.')
+        return
       }
+
+      setGateLogs((prev) => [res.log!, ...prev])
       if (res.studentDetails) {
         setLastVerification(res.studentDetails)
       } else {
         setLastVerification(null)
       }
 
+      if (res.gateCredits?.remaining_units != null) {
+        setMetrics((prev) =>
+          prev
+            ? {
+                ...prev,
+                gateCredits: {
+                  remaining_units: res.gateCredits!.remaining_units!,
+                  cost_per_scan_units: prev.gateCredits?.cost_per_scan_units ?? 0.5,
+                  status:
+                    res.gateCredits!.remaining_units! <= 0
+                      ? 'depleted'
+                      : res.gateCredits!.remaining_units! <= 5
+                        ? 'low'
+                        : 'healthy',
+                },
+              }
+            : prev
+        )
+      }
+
       setScanCodeInput('')
-      setActionAlert(`Gate Scan Successful: Verified ${res.log.personName} (${res.log.direction}). Turnstile gate unlocked.`)
+      const creditNote =
+        res.gateCredits?.remaining_units != null
+          ? ` (${res.gateCredits.remaining_units} Gate Credit Units left)`
+          : ''
+      setActionAlert(`Gate Scan Successful: Verified ${res.log.personName} (${res.log.direction}).${creditNote}`)
     } catch (err) {
       setActionAlert(err instanceof Error ? err.message : 'Gate scan failed')
     } finally {
@@ -468,22 +513,35 @@ export function MyEduRideIntegration() {
           </div>
         </div>
 
-        {/* 4. API Handshake Health */}
+        {/* 4. API Handshake Health & Gate Credit Units */}
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-2 relative overflow-hidden group hover:shadow-md transition">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-              API Bridge Status
+              Gate Credits & API Bridge
             </span>
             <div className="p-2 rounded-xl bg-slate-100 text-slate-700">
               <Globe size={16} />
             </div>
           </div>
           <p className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" /> Connected
+            <span
+              className={`w-3 h-3 rounded-full ${
+                metrics?.apiHealth === 'ONLINE_ACTIVE'
+                  ? 'bg-emerald-500 animate-pulse'
+                  : 'bg-amber-400'
+              }`}
+            />
+            {metrics?.gateCredits != null
+              ? `${metrics.gateCredits.remaining_units} Units`
+              : metrics?.apiHealth === 'ONLINE_ACTIVE'
+                ? 'Connected'
+                : 'Not Linked'}
           </p>
           <div className="pt-1 border-t border-slate-100 text-[11px] font-semibold text-slate-500 flex items-center justify-between">
-            <span>Latency</span>
-            <span className="font-mono font-bold text-slate-800">{testResult?.latencyMs || 34}ms</span>
+            <span>{metrics?.linkedSchoolName || (metrics?.apiHealth === 'ONLINE_ACTIVE' ? 'Live MyEduRide Gate' : 'Set key in Super Admin')}</span>
+            <span className="font-mono font-bold text-slate-800">
+              {testResult?.latencyMs ? `${testResult.latencyMs}ms` : '0.5/scan'}
+            </span>
           </div>
         </div>
       </div>
