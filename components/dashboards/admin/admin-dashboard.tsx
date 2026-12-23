@@ -718,7 +718,7 @@ export function AdminDashboard({ user, activeSection = 'overview', branchStats: 
     return <IdProvisioning />
   }
 
-  if (activeSection === 'finances' || activeSection === 'finances-dashboard' || activeSection === 'financial-records') {
+  if (activeSection === 'finances' || activeSection === 'finances-dashboard') {
     return <FinancesDashboard />
   }
 

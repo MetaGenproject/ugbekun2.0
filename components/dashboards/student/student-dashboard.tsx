@@ -2170,7 +2170,31 @@ function normalizeQuestions(raw: any): any[] {
                   {invoices.map((inv) => (
                     <tr key={inv.id} className="hover:bg-slate-50/80 transition">
                       <td className="p-4 font-mono font-bold text-slate-900">{inv.invoiceNo}</td>
-                      <td className="p-4 font-semibold text-slate-800">{inv.title}</td>
+                      <td className="p-4 font-semibold text-slate-800">
+                        <div>{inv.title}</div>
+                        <div className="flex flex-wrap gap-1 mt-0.5">
+                          {(inv as any).sessionName && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                              {(inv as any).sessionName}
+                            </span>
+                          )}
+                          {(inv as any).termLabel && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                              {(inv as any).termLabel}
+                            </span>
+                          )}
+                          {Number((inv as any).discount || 0) + Number((inv as any).waived || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">
+                              Discount/Waiver: ₦{(Number((inv as any).discount || 0) + Number((inv as any).waived || 0)).toLocaleString()}
+                            </span>
+                          )}
+                          {Number((inv as any).refunded || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">
+                              Refunded: ₦{Number((inv as any).refunded || 0).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="p-4 font-bold text-slate-900">₦{inv.amount.toLocaleString()}</td>
                       <td className="p-4 font-bold text-emerald-600">₦{inv.paidAmount.toLocaleString()}</td>
                       <td className="p-4 font-bold text-rose-600">₦{inv.balance.toLocaleString()}</td>

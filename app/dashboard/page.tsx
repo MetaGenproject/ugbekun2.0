@@ -87,6 +87,14 @@ const DefaultDashboard = dynamic(
   () => import('@/components/dashboards/default/default-dashboard').then(mod => mod.DefaultDashboard),
   { loading: () => <DashboardLoadingSkeleton />, ssr: false }
 )
+const FinancesDashboardView = dynamic(
+  () => import('@/components/dashboards/admin/finances-dashboard').then(mod => mod.FinancesDashboard),
+  { loading: () => <DashboardLoadingSkeleton />, ssr: false }
+)
+const FinancialRecordsView = dynamic(
+  () => import('@/components/dashboards/admin/financial-records-management').then(mod => mod.FinancialRecordsManagement),
+  { loading: () => <DashboardLoadingSkeleton />, ssr: false }
+)
 const OSeAiAssistant = dynamic(
   () => import('@/components/ai/ose-ai-assistant').then(mod => mod.OSeAiAssistant),
   { ssr: false }
@@ -241,6 +249,11 @@ const getNavLinks = (role: number, branchStats?: BranchStats | null): NavLink[] 
         { id: 'communication', label: 'Communication', icon: MessageSquare, group: 'Communication' },
         { id: 'settings', label: 'My Profile', icon: User, group: 'Account' },
       ]
+    case 4: // Accountant / Bursar — dedicated finance & accounting workspace
+      return [
+        { id: 'financial-records', label: 'Accounting & 8 Reports', icon: BarChart3, active: true },
+        { id: 'finances', label: 'School Fees & Billing', icon: CreditCard },
+      ]
     case 6: // Parent
       return [
         { id: 'overview', label: 'Children Overview', icon: Users, active: true },
@@ -285,6 +298,7 @@ export default function DashboardPage() {
   const [selectedSection, setSelectedSection] = useState('overview')
   const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({ attendance: true })
   const [branchStats, setBranchStats] = useState<BranchStats | null>(null)
+  const [delegatedFinancePerms, setDelegatedFinancePerms] = useState<any | null>(null)
   const [schoolInfo, setSchoolInfo] = useState<{
     schoolName: string
     tagline?: string
@@ -552,6 +566,29 @@ export default function DashboardPage() {
 
     loadTeacherHeader()
 
+    async function loadDelegatedFinanceAccess() {
+      const r = Number(user?.role)
+      if (![3, 4, 8, 12, 13].includes(r)) {
+        setDelegatedFinancePerms(null)
+        return
+      }
+      try {
+        const res = await apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.accountingMyPermissions)
+        if (!cancelled && res?.success && res.data?.hasAnyFinanceAccess) {
+          setDelegatedFinancePerms(res.data)
+          if (r === 4) {
+            setSelectedSection((prev) => (prev === 'overview' ? 'financial-records' : prev))
+          }
+        } else if (!cancelled) {
+          setDelegatedFinancePerms(null)
+        }
+      } catch {
+        if (!cancelled) setDelegatedFinancePerms(null)
+      }
+    }
+
+    loadDelegatedFinanceAccess()
+
     const handleSettingsUpdated = () => {
       loadSchoolInfo()
     }
@@ -597,10 +634,33 @@ export default function DashboardPage() {
   const displaySchoolName = isSuperAdmin ? 'Ugbekun Admin Portal' : (branchStats?.branchName || schoolInfo?.schoolName || (user as any)?.branch?.name || 'School Dashboard')
   const displayTagline = isSuperAdmin ? 'SaaS Platform Management & Control Center' : (schoolInfo?.tagline || branchStats?.settings?.tagline || 'Nurturing Excellence, Raising Leaders')
 
-  const navLinks = getNavLinks(user.role, branchStats)
+  const baseNavLinks = getNavLinks(user.role, branchStats)
+  const navLinks =
+    delegatedFinancePerms?.hasAnyFinanceAccess && ![1, 2, 4, 9].includes(Number(user.role))
+      ? [
+          ...baseNavLinks,
+          ...(delegatedFinancePerms.canManageFees || delegatedFinancePerms.canCollectFees
+            ? [{ id: 'finances', label: 'School Fees (Delegated)', icon: CreditCard, group: 'Finance' }]
+            : []),
+          ...(delegatedFinancePerms.canViewReports ||
+          delegatedFinancePerms.canRecordIncomeExpense ||
+          delegatedFinancePerms.canPostJournals
+            ? [{ id: 'financial-records', label: 'Accounting & Reports', icon: BarChart3, group: 'Finance' }]
+            : []),
+        ]
+      : baseNavLinks
   const activeSection = selectedSection
 
   const renderDashboardContent = () => {
+    if (
+      delegatedFinancePerms?.hasAnyFinanceAccess &&
+      ![1, 2, 9].includes(Number(user.role))
+    ) {
+      if (activeSection === 'finances') return <FinancesDashboardView />
+      if (activeSection === 'financial-records' || (Number(user.role) === 4 && activeSection === 'overview')) {
+        return <FinancialRecordsView />
+      }
+    }
     switch (user.role) {
       case 1:
         return <SuperAdminDashboard user={user} activeSection={activeSection} />
@@ -614,6 +674,8 @@ export default function DashboardPage() {
             onNavigate={(section) => setSelectedSection(section)}
           />
         )
+      case 4:
+        return activeSection === 'finances' ? <FinancesDashboardView /> : <FinancialRecordsView />
       case 3:
         return <TeacherDashboard user={user} activeSection={activeSection} onNavigate={(section) => setSelectedSection(section)} onIdentityChange={setHeaderIdentity} />
       case 6:

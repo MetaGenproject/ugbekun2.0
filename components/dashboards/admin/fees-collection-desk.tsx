@@ -226,53 +226,49 @@ export function FeesCollectionDesk({
     }
   }
 
-  // Delete Payment Record
+  // Reverse Payment Record (immutable ledger with mandatory audit reason)
   const handleDeletePayment = async (paymentId: number, amount: number, reference?: string) => {
-    const confirmDelete = window.confirm(
-      `Delete Fee Payment of ₦${amount.toLocaleString()} ${reference ? `(Ref: ${reference})` : ''}?\n\n` +
-      `• This payment collection record will be removed.\n` +
-      `• The student's invoice balance will be reverted.\n` +
-      `• Are you sure you want to proceed?`
+    const reason = window.prompt(
+      `Reverse Fee Payment of ₦${amount.toLocaleString()} ${reference ? `(Ref: ${reference})` : ''}?\n\nEnter mandatory audit reason for reversing this payment:`
     )
-    if (!confirmDelete) return
+    if (!reason || !reason.trim()) return
 
     setDeletingPaymentId(paymentId)
     try {
-      const res = await apiSlice.delete<{ success: boolean; message: string }>(
-        endpoints.admin.deletePayment(paymentId)
+      const res = await apiSlice.post<{ success: boolean; message: string }>(
+        endpoints.admin.reversePayment(paymentId),
+        { reason: reason.trim() }
       )
-      toast.success(res.message || 'Fee payment deleted successfully.')
+      toast.success(res.message || 'Fee payment reversed with audit trail.')
       fetchStudentSummaries()
       fetchRecentPayments()
       if (onRefreshParent) onRefreshParent()
     } catch (err: any) {
-      toast.error(err.message || 'Failed to delete payment.')
+      toast.error(err.message || 'Failed to reverse payment.')
     } finally {
       setDeletingPaymentId(null)
     }
   }
 
-  // Delete Invoice Record
+  // Void Invoice Record (immutable ledger with mandatory audit reason)
   const handleDeleteInvoice = async (invoiceId: number, invoiceNo: string, totalAmount: number) => {
-    const confirmDelete = window.confirm(
-      `Delete Fee Invoice #${invoiceNo} (₦${totalAmount.toLocaleString()})?\n\n` +
-      `• This will delete this fee billing record.\n` +
-      `• Any payments collected under this invoice will also be removed.\n` +
-      `• Are you sure you want to proceed?`
+    const reason = window.prompt(
+      `Void Fee Invoice #${invoiceNo} (₦${totalAmount.toLocaleString()})?\n\nEnter mandatory audit reason for voiding this invoice:`
     )
-    if (!confirmDelete) return
+    if (!reason || !reason.trim()) return
 
     setDeletingInvoiceId(invoiceId)
     try {
-      const res = await apiSlice.delete<{ success: boolean; message: string }>(
-        endpoints.admin.deleteInvoice(invoiceId)
+      const res = await apiSlice.post<{ success: boolean; message: string }>(
+        endpoints.admin.voidInvoice(invoiceId),
+        { reason: reason.trim() }
       )
-      toast.success(res.message || 'Fee invoice deleted successfully.')
+      toast.success(res.message || 'Fee invoice voided with audit trail.')
       fetchStudentSummaries()
       fetchRecentPayments()
       if (onRefreshParent) onRefreshParent()
     } catch (err: any) {
-      toast.error(err.message || 'Failed to delete fee invoice.')
+      toast.error(err.message || 'Failed to void fee invoice.')
     } finally {
       setDeletingInvoiceId(null)
     }

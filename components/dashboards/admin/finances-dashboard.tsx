@@ -198,9 +198,26 @@ export function FinancesDashboard() {
   const [schoolBank, setSchoolBank] = useState<SchoolBank | null>(null)
   const [reportsData, setReportsData] = useState<any>(null)
 
-  // Academic Sessions
+  // Academic Sessions & Term Filter
   const [sessions, setSessions] = useState<Array<{ id: number; schoolYear: string }>>([])
   const [selectedSessionId, setSelectedSessionId] = useState<string>('')
+  const [selectedTermId, setSelectedTermId] = useState<string>('all')
+
+  // Legacy Fees Review (missing session/term)
+  const [legacyData, setLegacyData] = useState<any | null>(null)
+  const [showLegacyModal, setShowLegacyModal] = useState(false)
+  const [legacyAssignForm, setLegacyAssignForm] = useState({ sessionId: '', termId: '1' })
+  const [savingLegacy, setSavingLegacy] = useState(false)
+
+  // Invoice Refund & Discount/Waiver Modals
+  const [refundInvoice, setRefundInvoice] = useState<Invoice | null>(null)
+  const [refundForm, setRefundForm] = useState({ amount: '', method: 'Bank Transfer', reason: '' })
+  const [savingRefund, setSavingRefund] = useState(false)
+  const [adjustInvoice, setAdjustInvoice] = useState<Invoice | null>(null)
+  const [adjustForm, setAdjustForm] = useState({ adjustmentType: 'DISCOUNT', amount: '', reason: '' })
+  const [savingAdjustment, setSavingAdjustment] = useState(false)
+  const [savingFeeGroup, setSavingFeeGroup] = useState(false)
+  const [savingPayment, setSavingPayment] = useState(false)
 
   // Loading & Filter States
   const [loading, setLoading] = useState(false)
@@ -229,14 +246,20 @@ export function FinancesDashboard() {
   const [feeGroupForm, setFeeGroupForm] = useState({
     name: '',
     description: '',
+    sessionId: '',
+    termId: '1',
     selectedFeeTypeIds: [] as number[],
     selectedClassIds: [] as number[],
   })
   const [showFeeTypeModal, setShowFeeTypeModal] = useState(false)
+  const [feeTypeSessionId, setFeeTypeSessionId] = useState('')
+  const [feeTypeTermId, setFeeTypeTermId] = useState('1')
   const [feeTypeRows, setFeeTypeRows] = useState([{ name: '', code: '', amount: '', frequency: 'per_term' }])
   const [savingFeeTypes, setSavingFeeTypes] = useState(false)
   const [allocatingGroup, setAllocatingGroup] = useState<FeeGroup | null>(null)
   const [allocateClassIds, setAllocateClassIds] = useState<number[]>([])
+  const [allocateSessionId, setAllocateSessionId] = useState('')
+  const [allocateTermId, setAllocateTermId] = useState('1')
   const [savingAllocation, setSavingAllocation] = useState(false)
 
   const [showOfficeTxModal, setShowOfficeTxModal] = useState(false)
@@ -282,6 +305,7 @@ export function FinancesDashboard() {
   const [payInvoice, setPayInvoice] = useState<Invoice | null>(null)
   const [payAmount, setPayAmount] = useState('')
   const [payMethod, setPayMethod] = useState('Bank Transfer')
+  const [payStatus, setPayStatus] = useState<'SUCCESSFUL' | 'PENDING' | 'FAILED'>('SUCCESSFUL')
   const [payReference, setPayReference] = useState('')
   const [payNote, setPayNote] = useState('')
 
@@ -336,24 +360,30 @@ export function FinancesDashboard() {
     fetchInitialData()
   }, [])
 
-  const fetchInitialData = async (targetSessionId?: string) => {
+  const fetchInitialData = async (targetSessionId?: string, targetTermId?: string) => {
     setLoading(true)
     try {
-      const sQuery = targetSessionId
-        ? `?sessionId=${targetSessionId}`
-        : (selectedSessionId ? `?sessionId=${selectedSessionId}` : '')
-      const [ovRes, invRes, ftRes, fgRes, clsRes, asgRes, vhRes, txRes, sbRes, repRes] = await Promise.all([
+      const effSess = targetSessionId ?? selectedSessionId
+      const effTerm = targetTermId ?? selectedTermId
+      const qp = new URLSearchParams()
+      if (effSess) qp.set('sessionId', effSess)
+      if (effTerm && effTerm !== 'all') qp.set('termId', effTerm)
+      const sQuery = qp.toString() ? `?${qp.toString()}` : ''
+
+      const [ovRes, invRes, ftRes, fgRes, clsRes, asgRes, vhRes, txRes, sbRes, repRes, legRes] = await Promise.all([
         apiSlice.get<{ success: boolean; data: OverviewData }>(endpoints.admin.financesOverview(sQuery)).catch(() => null),
         apiSlice.get<{ success: boolean; data: Invoice[]; sessions?: Array<{ id: number; schoolYear: string }>; sessionId?: number }>(endpoints.admin.invoices(sQuery)).catch(() => null),
-        apiSlice.get<{ success: boolean; data: FeeType[] }>(endpoints.admin.feeTypes).catch(() => null),
-        apiSlice.get<{ success: boolean; data: FeeGroup[] }>(endpoints.admin.feeGroups).catch(() => null),
+        apiSlice.get<{ success: boolean; data: FeeType[] }>(`${endpoints.admin.feeTypes}${sQuery}`).catch(() => null),
+        apiSlice.get<{ success: boolean; data: FeeGroup[] }>(`${endpoints.admin.feeGroups}${sQuery}`).catch(() => null),
         apiSlice.get<{ success: boolean; classes: any[] }>(endpoints.admin.classesSections).catch(() => null),
         apiSlice.get<{ success: boolean; data: any[] }>(endpoints.admin.feeAssignments(sQuery)).catch(() => null),
         apiSlice.get<{ success: boolean; data: VoucherHead[] }>(`${endpoints.admin.voucherHeads}?includeArchived=1`).catch(() => null),
         apiSlice.get<{ success: boolean; data: OfficeTransaction[] }>(`${endpoints.admin.officeTransactions}?includeVoided=1`).catch(() => null),
         apiSlice.get<{ success: boolean; data: SchoolBank }>(endpoints.admin.schoolBank).catch(() => null),
-        apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.financesCollectionsReport(sQuery)).catch(() => null)
+        apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.financesCollectionsReport(sQuery)).catch(() => null),
+        apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.legacyFeesReview).catch(() => null),
       ])
+      if (legRes?.success) setLegacyData(legRes.data)
 
       if (ovRes && ovRes.success && ovRes.data) {
         setOverview(ovRes.data)
@@ -409,7 +439,12 @@ export function FinancesDashboard() {
 
   const handleSessionChange = (newSessionId: string) => {
     setSelectedSessionId(newSessionId)
-    fetchInitialData(newSessionId)
+    fetchInitialData(newSessionId, selectedTermId)
+  }
+
+  const handleTermChange = (newTermId: string) => {
+    setSelectedTermId(newTermId)
+    fetchInitialData(selectedSessionId, newTermId)
   }
 
   // Load Invoices with Filter
@@ -417,6 +452,7 @@ export function FinancesDashboard() {
     try {
       const params = new URLSearchParams()
       if (selectedSessionId) params.append('sessionId', selectedSessionId)
+      if (selectedTermId && selectedTermId !== 'all') params.append('termId', selectedTermId)
       if (statusFilter && statusFilter !== 'all') params.append('status', statusFilter)
       if (classFilter) params.append('classId', classFilter)
       if (sectionFilter) params.append('sectionId', sectionFilter)
@@ -437,7 +473,7 @@ export function FinancesDashboard() {
 
   useEffect(() => {
     fetchFilteredInvoices()
-  }, [statusFilter, classFilter, sectionFilter, searchQuery, selectedSessionId])
+  }, [statusFilter, classFilter, sectionFilter, searchQuery, selectedSessionId, selectedTermId])
 
   // Fetch Batch Preview when Class, Section, or Term changes in modal
   const fetchBatchPreview = async (cId: string, sId: string, term: string, feeIds: number[]) => {
@@ -617,7 +653,17 @@ export function FinancesDashboard() {
 
   const handleCreateFeeGroup = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!feeGroupForm.name) return
+    if (!feeGroupForm.name || savingFeeGroup) return
+    const targetSessionId = feeGroupForm.sessionId || selectedSessionId
+    const targetTermId = Number(feeGroupForm.termId || (selectedTermId !== 'all' ? selectedTermId : '1'))
+    if (!targetSessionId) {
+      toast.error('Academic Session is required for a fee group.')
+      return
+    }
+    if (![1, 2, 3].includes(targetTermId)) {
+      toast.error('Please choose First Term, Second Term, or Third Term.')
+      return
+    }
     if (feeGroupForm.selectedFeeTypeIds.length === 0) {
       toast.error('Select at least one fee type for this group.')
       return
@@ -625,24 +671,35 @@ export function FinancesDashboard() {
     const selectedTypes = feeTypes.filter((ft) => feeGroupForm.selectedFeeTypeIds.includes(ft.id))
     const totalAmount = selectedTypes.reduce((acc, ft) => acc + Number(ft.amount), 0)
 
+    setSavingFeeGroup(true)
     try {
-      await apiSlice.post(endpoints.admin.feeGroups, {
-        name: feeGroupForm.name,
-        description: feeGroupForm.description,
-        feeTypeIds: feeGroupForm.selectedFeeTypeIds,
-        classIds: feeGroupForm.selectedClassIds,
-        totalAmount
-      })
-      toast.success(
-        feeGroupForm.selectedClassIds.length
-          ? 'Fee group created and allocated to the selected classes.'
-          : 'Fee group created successfully.'
+      const res = await apiSlice.post<{ success: boolean; message?: string; assignmentSummary?: any; propagation?: any }>(
+        endpoints.admin.feeGroups,
+        {
+          name: feeGroupForm.name,
+          description: feeGroupForm.description,
+          sessionId: Number(targetSessionId),
+          termId: targetTermId,
+          feeTypeIds: feeGroupForm.selectedFeeTypeIds,
+          classIds: feeGroupForm.selectedClassIds,
+          totalAmount
+        }
       )
+      const prop = res?.assignmentSummary || res?.propagation
+      if (prop) {
+        toast.success(
+          `Fee group saved & synced: ${prop.studentsFound} student(s) checked — ${prop.invoicesCreated} invoice(s) created, ${prop.invoicesUpdated} updated, ${prop.duplicatesSkipped} duplicate(s) skipped.`
+        )
+      } else {
+        toast.success(res?.message || 'Fee group created successfully.')
+      }
       setShowFeeGroupModal(false)
-      setFeeGroupForm({ name: '', description: '', selectedFeeTypeIds: [], selectedClassIds: [] })
+      setFeeGroupForm({ name: '', description: '', sessionId: selectedSessionId, termId: '1', selectedFeeTypeIds: [], selectedClassIds: [] })
       fetchInitialData()
     } catch (err: any) {
       toast.error(err.message || 'Failed to create fee group.')
+    } finally {
+      setSavingFeeGroup(false)
     }
   }
 
@@ -650,12 +707,25 @@ export function FinancesDashboard() {
 
   const handleCreateFeeTypes = async (e: React.FormEvent) => {
     e.preventDefault()
+    const targetSessionId = feeTypeSessionId || selectedSessionId
+    const targetTermId = Number(feeTypeTermId || (selectedTermId !== 'all' ? selectedTermId : '1'))
+    if (!targetSessionId) {
+      toast.error('Select an Academic Session before saving fee types.')
+      return
+    }
+    if (![1, 2, 3].includes(targetTermId)) {
+      toast.error('Select First Term, Second Term, or Third Term.')
+      return
+    }
+
     const feeTypesPayload = feeTypeRows
       .map((row) => ({
         name: row.name.trim(),
         code: row.code.trim().toUpperCase(),
         amount: row.amount,
         frequency: row.frequency || 'per_term',
+        sessionId: Number(targetSessionId),
+        termId: targetTermId,
       }))
       .filter((row) => row.name && row.code && row.amount !== '')
 
@@ -668,7 +738,7 @@ export function FinancesDashboard() {
     try {
       const res = await apiSlice.post<{ success: boolean; message: string; created?: any[]; skipped?: any[] }>(
         endpoints.admin.feeTypesBulk,
-        { feeTypes: feeTypesPayload }
+        { sessionId: Number(targetSessionId), termId: targetTermId, feeTypes: feeTypesPayload }
       )
       toast.success(res.message || 'Fee types saved.')
       if (res.skipped?.length) {
@@ -706,18 +776,38 @@ export function FinancesDashboard() {
   const openAllocateModal = (group: FeeGroup) => {
     setAllocatingGroup(group)
     setAllocateClassIds(groupClassIds(group))
+    setAllocateSessionId(String((group as any).sessionId || selectedSessionId || ''))
+    setAllocateTermId(String((group as any).termId || (selectedTermId !== 'all' ? selectedTermId : '1')))
   }
 
   const handleAllocateFeeGroup = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!allocatingGroup) return
+    const targetSessionId = allocateSessionId || selectedSessionId
+    const targetTermId = Number(allocateTermId || '1')
+    if (!targetSessionId || ![1, 2, 3].includes(targetTermId)) {
+      toast.error('Academic Session and Term are required when allocating a fee group to classes.')
+      return
+    }
     setSavingAllocation(true)
     try {
-      const res = await apiSlice.post<{ success: boolean; message: string }>(
+      const res = await apiSlice.post<{ success: boolean; message: string; assignmentSummary?: any; propagation?: any }>(
         endpoints.admin.feeGroupAllocate(allocatingGroup.id),
-        { classIds: allocateClassIds, feeTypeIds: groupTypeIds(allocatingGroup) }
+        {
+          classIds: allocateClassIds,
+          feeTypeIds: groupTypeIds(allocatingGroup),
+          sessionId: Number(targetSessionId),
+          termId: targetTermId,
+        }
       )
-      toast.success(res.message || 'Fee group allocated to classes.')
+      const prop = res?.assignmentSummary || res?.propagation
+      if (prop) {
+        toast.success(
+          `Allocated to ${prop.classIds?.length || 0} class(es): ${prop.studentsFound} student(s) synced — ${prop.invoicesCreated} created, ${prop.invoicesUpdated} updated, ${prop.duplicatesSkipped} skipped.`
+        )
+      } else {
+        toast.success(res.message || 'Fee group allocated to classes.')
+      }
       setAllocatingGroup(null)
       fetchInitialData()
     } catch (err: any) {
@@ -729,36 +819,119 @@ export function FinancesDashboard() {
 
   const handleRecordPaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!payInvoice) return
+    if (!payInvoice || savingPayment) return
+    setSavingPayment(true)
     try {
       const amt = parseFloat(payAmount)
+      const refVal = payReference || `REC-${Date.now().toString().slice(-6)}`
       const res = await apiSlice.post<{ success: boolean; message: string }>(
-        endpoints.admin.feeInvoicePayments(payInvoice.id),
+        endpoints.admin.recordPayment,
         {
+          invoiceId: payInvoice.id,
           amount: amt,
-          paymentMethod: payMethod,
-          reference: payReference || `REC-${Date.now().toString().slice(-6)}`,
-          note: payNote,
+          method: payMethod,
+          status: payStatus,
+          reference: refVal,
+          notes: payNote,
         }
       )
-      const receiptData = {
-        amount: amt,
-        method: payMethod,
-        reference: payReference || `REC-${Date.now().toString().slice(-6)}`,
-        paidAt: new Date().toISOString(),
-        student: payInvoice.student,
-        invoice: {
-          ...payInvoice,
-          balanceAmount: Math.max(0, Number(payInvoice.balanceAmount || payInvoice.totalAmount) - amt),
-        },
+      if (payStatus === 'SUCCESSFUL') {
+        const receiptData = {
+          amount: amt,
+          method: payMethod,
+          reference: refVal,
+          paidAt: new Date().toISOString(),
+          student: payInvoice.student,
+          invoice: {
+            ...payInvoice,
+            balanceAmount: Math.max(0, Number(payInvoice.balanceAmount || payInvoice.totalAmount) - amt),
+          },
+        }
+        setActiveReceiptModalData(receiptData)
       }
-      setActiveReceiptModalData(receiptData)
-      toast.success(res?.message || `Payment receipt logged for Invoice #${payInvoice.invoiceNo}.`)
+      toast.success(res?.message || `Payment (${payStatus}) logged for Invoice #${payInvoice.invoiceNo}.`)
       setPayInvoice(null)
+      setPayStatus('SUCCESSFUL')
+      setPayReference('')
+      setPayNote('')
+      fetchInitialData()
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to record payment.')
+    } finally {
+      setSavingPayment(false)
+    }
+  }
+
+  const handleSubmitRefund = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!refundInvoice || savingRefund) return
+    setSavingRefund(true)
+    try {
+      const res = await apiSlice.post<{ success: boolean; message?: string }>(endpoints.admin.createRefund, {
+        invoiceId: refundInvoice.id,
+        amount: Number(refundForm.amount),
+        method: refundForm.method,
+        reason: refundForm.reason,
+      })
+      toast.success(res?.message || 'Fee refund recorded.')
+      setRefundInvoice(null)
+      setRefundForm({ amount: '', method: 'Bank Transfer', reason: '' })
+      fetchInitialData()
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to issue refund.')
+    } finally {
+      setSavingRefund(false)
+    }
+  }
+
+  const handleSubmitAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!adjustInvoice || savingAdjustment) return
+    setSavingAdjustment(true)
+    try {
+      const res = await apiSlice.post<{ success: boolean; message?: string }>(endpoints.admin.createAdjustment, {
+        invoiceId: adjustInvoice.id,
+        adjustmentType: adjustForm.adjustmentType,
+        amount: Number(adjustForm.amount),
+        reason: adjustForm.reason,
+      })
+      toast.success(res?.message || `${adjustForm.adjustmentType} applied to invoice.`)
+      setAdjustInvoice(null)
+      setAdjustForm({ adjustmentType: 'DISCOUNT', amount: '', reason: '' })
+      fetchInitialData()
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to apply adjustment.')
+    } finally {
+      setSavingAdjustment(false)
+    }
+  }
+
+  const handleAssignAllLegacyFees = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!legacyData) return
+    const targetSess = Number(legacyAssignForm.sessionId || selectedSessionId)
+    const targetTerm = Number(legacyAssignForm.termId || '1')
+    if (!targetSess || ![1, 2, 3].includes(targetTerm)) {
+      toast.error('Choose both Academic Session and Term.')
+      return
+    }
+    setSavingLegacy(true)
+    try {
+      const res = await apiSlice.post<{ success: boolean; message?: string }>(endpoints.admin.legacyFeesAssign, {
+        sessionId: targetSess,
+        termId: targetTerm,
+        feeTypeIds: (legacyData.feeTypes || []).map((f: any) => f.id),
+        feeGroupIds: (legacyData.feeGroups || []).map((g: any) => g.id),
+        invoiceIds: (legacyData.invoices || []).map((i: any) => i.id),
+      })
+      toast.success(res?.message || 'Legacy records tagged cleanly without losing payment history.')
+      setShowLegacyModal(false)
       fetchInitialData()
       fetchFilteredInvoices()
     } catch (err: any) {
-      toast.error(err.message || 'Failed to record payment.')
+      toast.error(err?.message || 'Failed to tag legacy fees.')
+    } finally {
+      setSavingLegacy(false)
     }
   }
 
@@ -983,6 +1156,24 @@ export function FinancesDashboard() {
               </div>
             )}
 
+            {/* Term Filter */}
+            <div className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200/70 transition border border-slate-200 px-3 py-1.5 rounded-xl">
+              <Layers size={14} className="text-emerald-600 shrink-0" />
+              <div className="flex flex-col">
+                <span className="text-[9px] font-black uppercase tracking-wider text-slate-500 leading-none">Term</span>
+                <select
+                  value={selectedTermId}
+                  onChange={(e) => handleTermChange(e.target.value)}
+                  className="bg-transparent text-xs font-black text-slate-900 outline-none cursor-pointer pr-1"
+                >
+                  <option value="all">All Terms</option>
+                  <option value="1">First Term</option>
+                  <option value="2">Second Term</option>
+                  <option value="3">Third Term</option>
+                </select>
+              </div>
+            </div>
+
             <button
               onClick={() => {
                 setShowBatchInvoiceModal(true)
@@ -1003,6 +1194,33 @@ export function FinancesDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Legacy Fees Review Banner (records missing session or term) */}
+      {legacyData && (legacyData.totalFlagged || 0) > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs text-amber-900">
+            <AlertTriangle size={18} className="text-amber-600 shrink-0" />
+            <div>
+              <p className="font-extrabold">
+                {legacyData.totalFlagged} Legacy Fee Record(s) Missing Academic Session or Term
+              </p>
+              <p className="text-amber-800/90 mt-0.5">
+                {legacyData.counts?.feeTypes || 0} Fee Type(s), {legacyData.counts?.feeGroups || 0} Fee Group(s), {legacyData.counts?.invoices || 0} Invoice(s). Review and assign them cleanly without losing payment history.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLegacyAssignForm({ sessionId: selectedSessionId || String(sessions[0]?.id || ''), termId: '1' })
+              setShowLegacyModal(true)
+            }}
+            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+          >
+            Review & Tag Legacy Fees
+          </button>
+        </div>
+      )}
 
       {/* KPI Stats Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1388,6 +1606,34 @@ export function FinancesDashboard() {
                               </button>
                             )}
 
+                            {inv.status !== 'paid' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustInvoice(inv)
+                                  setAdjustForm({ adjustmentType: 'DISCOUNT', amount: '', reason: '' })
+                                }}
+                                className="px-2 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-lg text-[11px] font-bold cursor-pointer"
+                                title="Apply Fee Discount or Waiver"
+                              >
+                                Discount
+                              </button>
+                            )}
+
+                            {Number(inv.paidAmount || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRefundInvoice(inv)
+                                  setRefundForm({ amount: String(inv.paidAmount), method: 'Bank Transfer', reason: '' })
+                                }}
+                                className="px-2 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-[11px] font-bold cursor-pointer"
+                                title="Issue Fee Refund"
+                              >
+                                Refund
+                              </button>
+                            )}
+
                             <button
                               onClick={() => handleSendParentReminder(inv.id)}
                               className="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[11px] font-bold cursor-pointer"
@@ -1443,7 +1689,7 @@ export function FinancesDashboard() {
               </button>
               <button
                 onClick={() => {
-                  setFeeGroupForm({ name: '', description: '', selectedFeeTypeIds: [], selectedClassIds: [] })
+                  setFeeGroupForm({ name: '', description: '', sessionId: selectedSessionId, termId: '1', selectedFeeTypeIds: [], selectedClassIds: [] })
                   setShowFeeGroupModal(true)
                 }}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
@@ -2145,21 +2391,33 @@ export function FinancesDashboard() {
                   <option value="POS">POS Terminal</option>
                   <option value="Cheque">Cheque</option>
                 </select>
-                <input
-                  type="text"
-                  placeholder="Ref No / Tx Hash"
-                  value={payReference}
-                  onChange={(e) => setPayReference(e.target.value)}
-                  className="p-2.5 border rounded-xl"
-                />
+                <select value={payStatus} onChange={(e) => setPayStatus(e.target.value as any)} className="p-2.5 border rounded-xl font-semibold">
+                  <option value="SUCCESSFUL">Successful (Confirmed)</option>
+                  <option value="PENDING">Pending (Audit Only)</option>
+                  <option value="FAILED">Failed (Audit Only)</option>
+                </select>
               </div>
+              <input
+                type="text"
+                placeholder="Ref No / Tx Hash"
+                value={payReference}
+                onChange={(e) => setPayReference(e.target.value)}
+                className="w-full p-2.5 border rounded-xl"
+              />
+              <input
+                type="text"
+                placeholder="Optional note / narration"
+                value={payNote}
+                onChange={(e) => setPayNote(e.target.value)}
+                className="w-full p-2.5 border rounded-xl"
+              />
 
               <div className="flex justify-end gap-2 pt-2 border-t">
-                <button type="button" onClick={() => setPayInvoice(null)} className="px-4 py-2 border rounded-xl">
+                <button type="button" disabled={savingPayment} onClick={() => setPayInvoice(null)} className="px-4 py-2 border rounded-xl disabled:opacity-50">
                   Cancel
                 </button>
-                <button type="submit" className="px-4 py-2 bg-emerald-600 text-white font-bold rounded-xl cursor-pointer">
-                  Save Receipt
+                <button type="submit" disabled={savingPayment} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl cursor-pointer disabled:opacity-60 flex items-center gap-1.5">
+                  {savingPayment ? <><Loader2 size={14} className="animate-spin" /> Saving...</> : 'Save Receipt'}
                 </button>
               </div>
             </form>
@@ -2177,6 +2435,35 @@ export function FinancesDashboard() {
             </div>
 
             <form onSubmit={handleCreateFeeGroup} className="space-y-3 text-xs font-medium">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Academic Session *</label>
+                  <select
+                    required
+                    value={feeGroupForm.sessionId || selectedSessionId}
+                    onChange={(e) => setFeeGroupForm({ ...feeGroupForm, sessionId: e.target.value })}
+                    className="w-full p-2.5 border rounded-xl bg-slate-50 font-semibold"
+                  >
+                    <option value="">Select session...</option>
+                    {sessions.map((s) => (
+                      <option key={s.id} value={s.id}>{s.schoolYear}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Academic Term *</label>
+                  <select
+                    required
+                    value={feeGroupForm.termId}
+                    onChange={(e) => setFeeGroupForm({ ...feeGroupForm, termId: e.target.value })}
+                    className="w-full p-2.5 border rounded-xl bg-slate-50 font-semibold"
+                  >
+                    <option value="1">First Term</option>
+                    <option value="2">Second Term</option>
+                    <option value="3">Third Term</option>
+                  </select>
+                </div>
+              </div>
               <input
                 type="text"
                 placeholder="Group Name (e.g. Primary School Fees Group) *"
@@ -2260,11 +2547,27 @@ export function FinancesDashboard() {
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t">
-                <button type="button" onClick={() => setShowFeeGroupModal(false)} className="px-4 py-2 border rounded-xl">
+                <button
+                  type="button"
+                  disabled={savingFeeGroup}
+                  onClick={() => setShowFeeGroupModal(false)}
+                  className="px-4 py-2 border rounded-xl disabled:opacity-50"
+                >
                   Cancel
                 </button>
-                <button type="submit" className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-xl cursor-pointer">
-                  Create Fee Group
+                <button
+                  type="submit"
+                  disabled={savingFeeGroup}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+                >
+                  {savingFeeGroup ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      {feeGroupForm.selectedClassIds.length > 0 ? 'Saving & Syncing Invoices...' : 'Creating Fee Group...'}
+                    </>
+                  ) : (
+                    'Create Fee Group'
+                  )}
                 </button>
               </div>
             </form>
@@ -2284,6 +2587,35 @@ export function FinancesDashboard() {
             </div>
 
             <form onSubmit={handleCreateFeeTypes} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Academic Session *</label>
+                  <select
+                    required
+                    value={feeTypeSessionId || selectedSessionId}
+                    onChange={(e) => setFeeTypeSessionId(e.target.value)}
+                    className="w-full p-2 border rounded-lg bg-white font-semibold"
+                  >
+                    <option value="">Select session...</option>
+                    {sessions.map((s) => (
+                      <option key={s.id} value={s.id}>{s.schoolYear}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Academic Term *</label>
+                  <select
+                    required
+                    value={feeTypeTermId}
+                    onChange={(e) => setFeeTypeTermId(e.target.value)}
+                    className="w-full p-2 border rounded-lg bg-white font-semibold"
+                  >
+                    <option value="1">First Term</option>
+                    <option value="2">Second Term</option>
+                    <option value="3">Third Term</option>
+                  </select>
+                </div>
+              </div>
               <div className="space-y-2">
                 {feeTypeRows.map((row, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
@@ -2377,6 +2709,37 @@ export function FinancesDashboard() {
               <button onClick={() => setAllocatingGroup(null)} className="text-slate-400 font-bold">✕</button>
             </div>
             <form onSubmit={handleAllocateFeeGroup} className="space-y-3 text-xs font-medium">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Session *</label>
+                  <select
+                    required
+                    value={allocateSessionId || selectedSessionId}
+                    onChange={(e) => setAllocateSessionId(e.target.value)}
+                    className="w-full p-2 border rounded-xl bg-slate-50 font-semibold"
+                  >
+                    {sessions.map((s) => (
+                      <option key={s.id} value={s.id}>{s.schoolYear}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Term *</label>
+                  <select
+                    required
+                    value={allocateTermId}
+                    onChange={(e) => setAllocateTermId(e.target.value)}
+                    className="w-full p-2 border rounded-xl bg-slate-50 font-semibold"
+                  >
+                    <option value="1">First Term</option>
+                    <option value="2">Second Term</option>
+                    <option value="3">Third Term</option>
+                  </select>
+                </div>
+              </div>
+              <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                Assigning this fee group will immediately generate or update payable invoices for active students in the selected classes (duplicate-safe, preserving prior payments).
+              </p>
               <div className="space-y-1 max-h-56 overflow-y-auto border p-2 rounded-xl">
                 {classes.map((cls) => {
                   const isChecked = allocateClassIds.includes(cls.id)
@@ -2398,15 +2761,15 @@ export function FinancesDashboard() {
                 })}
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t">
-                <button type="button" onClick={() => setAllocatingGroup(null)} className="px-4 py-2 border rounded-xl">
+                <button type="button" disabled={savingAllocation} onClick={() => setAllocatingGroup(null)} className="px-4 py-2 border rounded-xl disabled:opacity-50">
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingAllocation}
-                  className="px-4 py-2 bg-indigo-600 text-white font-bold rounded-xl cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
                 >
-                  {savingAllocation ? 'Saving…' : 'Save allocation'}
+                  {savingAllocation ? <><Loader2 size={14} className="animate-spin" /> Syncing Invoices...</> : 'Save allocation'}
                 </button>
               </div>
             </form>
@@ -2727,6 +3090,164 @@ export function FinancesDashboard() {
         classes={classes}
         onSaved={fetchInitialData}
       />
+
+      {/* LEGACY FEES TAGGING MODAL */}
+      {showLegacyModal && legacyData && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">Tag Legacy Fees with Session & Term</h2>
+                <p className="text-xs text-slate-500 mt-0.5">Preserves all payment history; never guesses automatically.</p>
+              </div>
+              <button type="button" onClick={() => setShowLegacyModal(false)} className="text-slate-400 font-bold cursor-pointer">✕</button>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+              <p><strong>Flagged Fee Types:</strong> {legacyData.counts?.feeTypes || 0}</p>
+              <p><strong>Flagged Fee Groups:</strong> {legacyData.counts?.feeGroups || 0}</p>
+              <p><strong>Flagged Invoices:</strong> {legacyData.counts?.invoices || 0}</p>
+            </div>
+            <form onSubmit={handleAssignAllLegacyFees} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Assign Academic Session *</label>
+                  <select
+                    required
+                    value={legacyAssignForm.sessionId}
+                    onChange={(e) => setLegacyAssignForm({ ...legacyAssignForm, sessionId: e.target.value })}
+                    className="w-full p-2.5 border rounded-xl bg-slate-50 font-semibold"
+                  >
+                    <option value="">Select session...</option>
+                    {sessions.map((s) => (
+                      <option key={s.id} value={s.id}>{s.schoolYear}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Assign Term *</label>
+                  <select
+                    required
+                    value={legacyAssignForm.termId}
+                    onChange={(e) => setLegacyAssignForm({ ...legacyAssignForm, termId: e.target.value })}
+                    className="w-full p-2.5 border rounded-xl bg-slate-50 font-semibold"
+                  >
+                    <option value="1">First Term</option>
+                    <option value="2">Second Term</option>
+                    <option value="3">Third Term</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button type="button" onClick={() => setShowLegacyModal(false)} className="px-4 py-2 border rounded-xl font-bold">Cancel</button>
+                <button type="submit" disabled={savingLegacy} className="px-4 py-2 bg-amber-600 text-white font-bold rounded-xl cursor-pointer disabled:opacity-50">
+                  {savingLegacy ? 'Tagging...' : 'Confirm & Tag Legacy Records'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ISSUE FEE REFUND MODAL */}
+      {refundInvoice && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h2 className="text-base font-extrabold text-slate-900">Issue Fee Refund — #{refundInvoice.invoiceNo}</h2>
+              <button type="button" onClick={() => setRefundInvoice(null)} className="text-slate-400 font-bold cursor-pointer">✕</button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Student: <strong>{refundInvoice.student?.firstName} {refundInvoice.student?.lastName}</strong> • Paid: <strong className="text-emerald-700">₦{Number(refundInvoice.paidAmount).toLocaleString()}</strong>
+            </p>
+            <form onSubmit={handleSubmitRefund} className="space-y-3 text-xs">
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="0.01"
+                max={Number(refundInvoice.paidAmount)}
+                placeholder="Refund Amount (₦) *"
+                value={refundForm.amount}
+                onChange={(e) => setRefundForm({ ...refundForm, amount: e.target.value })}
+                className="w-full p-2.5 border rounded-xl font-bold"
+              />
+              <select
+                value={refundForm.method}
+                onChange={(e) => setRefundForm({ ...refundForm, method: e.target.value })}
+                className="w-full p-2.5 border rounded-xl"
+              >
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Cash">Cash</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+              <textarea
+                required
+                rows={2}
+                placeholder="Mandatory audit reason for refund *"
+                value={refundForm.reason}
+                onChange={(e) => setRefundForm({ ...refundForm, reason: e.target.value })}
+                className="w-full p-2.5 border rounded-xl"
+              />
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button type="button" disabled={savingRefund} onClick={() => setRefundInvoice(null)} className="px-4 py-2 border rounded-xl font-bold disabled:opacity-50">Cancel</button>
+                <button type="submit" disabled={savingRefund} className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl cursor-pointer disabled:opacity-60 flex items-center gap-1.5">
+                  {savingRefund ? <><Loader2 size={14} className="animate-spin" /> Posting Refund...</> : 'Post Refund'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* APPLY DISCOUNT / WAIVER MODAL */}
+      {adjustInvoice && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h2 className="text-base font-extrabold text-slate-900">Apply Discount / Waiver — #{adjustInvoice.invoiceNo}</h2>
+              <button type="button" onClick={() => setAdjustInvoice(null)} className="text-slate-400 font-bold cursor-pointer">✕</button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Student: <strong>{adjustInvoice.student?.firstName} {adjustInvoice.student?.lastName}</strong> • Balance: <strong className="text-rose-700">₦{Number(adjustInvoice.balanceAmount).toLocaleString()}</strong>
+            </p>
+            <form onSubmit={handleSubmitAdjustment} className="space-y-3 text-xs">
+              <select
+                value={adjustForm.adjustmentType}
+                onChange={(e) => setAdjustForm({ ...adjustForm, adjustmentType: e.target.value })}
+                className="w-full p-2.5 border rounded-xl font-semibold"
+              >
+                <option value="DISCOUNT">Fee Discount (Scholarship / Sibling)</option>
+                <option value="WAIVER">Fee Waiver (Approved Exemption)</option>
+              </select>
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="0.01"
+                max={Number(adjustInvoice.balanceAmount)}
+                placeholder="Adjustment Amount (₦) *"
+                value={adjustForm.amount}
+                onChange={(e) => setAdjustForm({ ...adjustForm, amount: e.target.value })}
+                className="w-full p-2.5 border rounded-xl font-bold"
+              />
+              <textarea
+                required
+                rows={2}
+                placeholder="Mandatory audit reason for discount/waiver *"
+                value={adjustForm.reason}
+                onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
+                className="w-full p-2.5 border rounded-xl"
+              />
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button type="button" disabled={savingAdjustment} onClick={() => setAdjustInvoice(null)} className="px-4 py-2 border rounded-xl font-bold disabled:opacity-50">Cancel</button>
+                <button type="submit" disabled={savingAdjustment} className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl cursor-pointer disabled:opacity-60 flex items-center gap-1.5">
+                  {savingAdjustment ? <><Loader2 size={14} className="animate-spin" /> Applying...</> : 'Apply to Ledger'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* FEE RECEIPT MODAL */}
       <FeeReceiptModal

@@ -1,360 +1,348 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { apiSlice, endpoints } from '@/lib/apiSlice'
+import React, { useState, useEffect, useCallback } from 'react'
 import {
-  DollarSign,
-  TrendingUp,
-  TrendingDown,
-  CreditCard,
-  Building2,
-  PieChart,
-  BookOpen,
-  Receipt,
   Landmark,
-  Target,
-  Archive,
-  FileText,
-  History,
-  Plus,
-  ArrowUpRight,
-  ArrowDownRight,
-  Download,
-  Printer,
+  BarChart3,
+  Receipt,
+  BookOpen,
+  Scale,
+  ShieldCheck,
+  RefreshCw,
   CheckCircle2,
   AlertTriangle,
-  Search,
-  Filter,
-  BarChart3,
-  Calendar,
   Wallet,
-  Loader2
+  TrendingUp,
+  TrendingDown,
+  Loader2,
+  Database,
 } from 'lucide-react'
+import { apiSlice, endpoints } from '@/lib/apiSlice'
+import { toast } from 'sonner'
+import { FinancialReportsViewer } from './financial-reports-viewer'
 import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-  TableCaption,
-} from '@/components/ui/table'
+  IncomeExpensesAndApprovalsPanel,
+  AccountsAndJournalsPanel,
+  ReconciliationAndPeriodsPanel,
+} from './accounting-operations-panels'
+import { FinancePermissionsAndAuditPanel } from './finance-permissions-audit'
 
-type FinancialTab = 
-  | 'dashboard' 
-  | 'income' 
-  | 'expenses' 
-  | 'payroll' 
-  | 'general-ledger' 
-  | 'cashbook' 
-  | 'bank-accounts' 
-  | 'budget' 
-  | 'fixed-assets' 
-  | 'financial-statements' 
-  | 'audit-trail'
+const fmtMoney = (v: unknown) =>
+  `₦${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+type AccountingTab = 'overview' | 'reports' | 'income-expenses' | 'accounts-journals' | 'reconciliation' | 'permissions-audit'
 
 export function FinancialRecordsManagement() {
-  const [activeTab, setActiveTab] = useState<FinancialTab>('dashboard')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [activeTab, setActiveTab] = useState<AccountingTab>('overview')
+  const [loading, setLoading] = useState(true)
+  const [syncing, setSyncing] = useState(false)
 
-  // Financial Datasets
-  const [incomeEntries, setIncomeEntries] = useState<Array<{ id: string | number; category: string; amount: number; payer: string; date: string; method: string }>>([])
-  const [expenseEntries, setExpenseEntries] = useState<Array<{ id: string | number; voucher: string; category: string; amount: number; vendor: string; approvedBy: string; date: string; status: string }>>([])
-  const [bankAccounts, setBankAccounts] = useState<Array<{ id: string | number; bankName: string; accountNo: string; accountName: string; balance: number; type: string }>>([])
-  const [auditLogs, setAuditLogs] = useState<Array<{ id: string | number; action: string; user: string; timestamp: string; ip: string }>>([])
+  const [dashboard, setDashboard] = useState<any | null>(null)
+  const [coaAccounts, setCoaAccounts] = useState<any[]>([])
+  const [financialAccounts, setFinancialAccounts] = useState<any[]>([])
+  const [sessions, setSessions] = useState<any[]>([])
+  const [classes, setClasses] = useState<any[]>([])
+  const [permissions, setPermissions] = useState<any>({})
 
-  useEffect(() => {
-    async function loadLiveFinancials() {
-      setLoading(true)
-      try {
-        const [txsRes, bankRes] = await Promise.all([
-          apiSlice.get<{ success: boolean; data: any[] }>(endpoints.admin.officeTransactions).catch(() => ({ success: false, data: [] })),
-          apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.schoolBank).catch(() => ({ success: false, data: null }))
-        ])
+  const loadAll = useCallback(async () => {
+    setLoading(true)
+    try {
+      const [permRes, dashRes, coaRes, finAccRes, sessRes, clsRes] = await Promise.all([
+        apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.accountingMyPermissions).catch(() => null),
+        apiSlice.get<{ success: boolean; data: any }>(endpoints.admin.accountingDashboard()).catch(() => null),
+        apiSlice.get<{ success: boolean; data: any[] }>(endpoints.admin.accountingCoa()).catch(() => null),
+        apiSlice.get<{ success: boolean; data: any[] }>(endpoints.admin.accountingFinancialAccounts).catch(() => null),
+        apiSlice.get<{ success: boolean; data: any[] }>(endpoints.admin.academicSessions).catch(() => null),
+        apiSlice.get<{ success: boolean; classes?: any[]; data?: any[] }>(endpoints.admin.classes).catch(() => null),
+      ])
 
-        if (txsRes.success && Array.isArray(txsRes.data)) {
-          const incomes = txsRes.data
-            .filter((t: any) => t.type === 'INCOME' && t.status !== 'VOIDED')
-            .map((t: any) => ({
-              id: t.voucherNo || t.referenceNo || t.id,
-              category: t.voucherHeadName || t.voucherHead?.name || 'School Revenue',
-              amount: Number(t.amount) || 0,
-              payer: t.description || 'Institutional Payer',
-              date: t.transactionDate ? new Date(t.transactionDate).toISOString().split('T')[0] : '',
-              method: t.paymentMethod || 'Bank Transfer'
-            }))
-          setIncomeEntries(incomes)
-
-          const expenses = txsRes.data
-            .filter((t: any) => t.type === 'EXPENSE' && t.status !== 'VOIDED')
-            .map((t: any) => ({
-              id: t.id,
-              voucher: t.voucherNo || t.referenceNo || `VCH-${t.id}`,
-              category: t.voucherHeadName || t.voucherHead?.name || 'Operational Expense',
-              amount: Number(t.amount) || 0,
-              vendor: t.description || 'Vendor / Supplier',
-              approvedBy: 'Admin',
-              date: t.transactionDate ? new Date(t.transactionDate).toISOString().split('T')[0] : '',
-              status: t.status || 'Paid'
-            }))
-          setExpenseEntries(expenses)
-        }
-
-        if (bankRes.success && bankRes.data) {
-          const b = bankRes.data
-          setBankAccounts([{
-            id: b.id || 1,
-            bankName: b.bankName || 'Institutional Bank',
-            accountNo: b.accountNumber || '—',
-            accountName: b.accountName || 'School Main Account',
-            balance: Number(b.balance) || 0,
-            type: 'Operational Account'
-          }])
-        }
-      } catch (err) {
-        console.warn('Failed to load live financial records:', err)
-      } finally {
-        setLoading(false)
-      }
+      if (permRes?.success) setPermissions(permRes.data || {})
+      if (dashRes?.success) setDashboard(dashRes.data)
+      if (coaRes?.success) setCoaAccounts(coaRes.data || [])
+      if (finAccRes?.success) setFinancialAccounts(finAccRes.data || [])
+      if (sessRes?.success) setSessions(sessRes.data || [])
+      if (clsRes) setClasses(clsRes.classes || clsRes.data || [])
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to load financial accounting data.')
+    } finally {
+      setLoading(false)
     }
-
-    loadLiveFinancials()
   }, [])
 
+  useEffect(() => {
+    loadAll()
+  }, [loadAll])
+
+  const handleSyncLedger = async () => {
+    setSyncing(true)
+    try {
+      const res = await apiSlice.post<{ success: boolean; message?: string }>(endpoints.admin.accountingSyncLedger, {})
+      toast.success(res?.message || 'Ledger synchronized with school finance records.')
+      loadAll()
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to synchronize ledger.')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const kpis = dashboard?.kpis || {}
+
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="relative rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute right-0 top-0 w-64 h-64 bg-emerald-50/60 rounded-full blur-3xl opacity-60" />
-        </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <Landmark className="text-emerald-600" size={24} /> Financial Records & Accounting Ledger Suite
+    <div className="space-y-6 pb-8">
+      {/* Executive Header */}
+      <div className="bg-gradient-to-r from-[#0b1739] via-[#0f2354] to-[#0b1739] rounded-2xl p-5 text-white shadow-lg border border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-widest text-sky-300">
+              Ugbekun Double-Entry Accounting & Treasury
+            </p>
+            <h1 className="text-xl sm:text-2xl font-extrabold mt-0.5">
+              Financial Accounting & 8 Reports Suite
             </h1>
-            <p className="text-slate-500 text-sm font-medium">
-              General ledger, cashbook, bank accounts, expenses vouchers, payroll, budgets, fixed assets, and financial statements.
+            <p className="text-xs text-slate-300 mt-1">
+              100% live General Ledger balances — balanced double-entry journals, bank reconciliation, period locks & audit-ready exports.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {kpis.trialBalanceIsBalanced !== undefined && (
+              <span
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                  kpis.trialBalanceIsBalanced && kpis.balanceSheetIsBalanced
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                    : 'bg-rose-500/20 text-rose-200 border border-rose-400/30'
+                }`}
+              >
+                {kpis.trialBalanceIsBalanced && kpis.balanceSheetIsBalanced ? (
+                  <><CheckCircle2 size={14} /> Ledger Balanced</>
+                ) : (
+                  <><AlertTriangle size={14} /> Check Balance Sheet</>
+                )}
+              </span>
+            )}
+            {permissions?.canPostJournals && (
+              <button
+                type="button"
+                onClick={handleSyncLedger}
+                disabled={syncing}
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-white/15"
+              >
+                {syncing ? <Loader2 size={13} className="animate-spin" /> : <Database size={13} />}
+                Sync Legacy Ledger
+              </button>
+            )}
             <button
-              onClick={() => alert('Generating Full Financial Audit Statement PDF...')}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm flex items-center gap-2 transition cursor-pointer"
+              type="button"
+              onClick={loadAll}
+              disabled={loading}
+              className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
-              <Download size={15} /> Export Financial Audit Statement
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
             </button>
           </div>
         </div>
+
+        {/* Navigation Tabs */}
+        <div className="mt-5 flex flex-wrap gap-2">
+          {[
+            { id: 'overview', label: 'Executive Overview', icon: Landmark },
+            { id: 'reports', label: 'All 8 Financial Reports', icon: BarChart3 },
+            {
+              id: 'income-expenses',
+              label: `Income, Expenses & Approvals${kpis.pendingApprovalsCount ? ` (${kpis.pendingApprovalsCount})` : ''}`,
+              icon: Receipt,
+            },
+            { id: 'accounts-journals', label: 'COA, Banks & Journals', icon: BookOpen },
+            { id: 'reconciliation', label: 'Reconciliation & Period Locks', icon: Scale },
+            { id: 'permissions-audit', label: 'Permissions & Audit Log', icon: ShieldCheck },
+          ].map((tab) => {
+            const Icon = tab.icon
+            const active = activeTab === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id as AccountingTab)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  active
+                    ? 'bg-white text-slate-950 shadow-md'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                <Icon size={14} /> {tab.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      {/* 11 Sub-Module Tabs Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto p-1.5 bg-white border border-slate-200/80 rounded-2xl shadow-2xs">
-        <button onClick={() => setActiveTab('dashboard')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'dashboard' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📊 Financial Dashboard
-        </button>
-        <button onClick={() => setActiveTab('income')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'income' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📥 Income Ledgers
-        </button>
-        <button onClick={() => setActiveTab('expenses')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'expenses' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📤 Expense Vouchers
-        </button>
-        <button onClick={() => setActiveTab('payroll')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'payroll' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          💼 Payroll Records
-        </button>
-        <button onClick={() => setActiveTab('general-ledger')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'general-ledger' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📖 General Ledger
-        </button>
-        <button onClick={() => setActiveTab('cashbook')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'cashbook' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📓 Cashbook
-        </button>
-        <button onClick={() => setActiveTab('bank-accounts')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'bank-accounts' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          🏦 Bank Accounts
-        </button>
-        <button onClick={() => setActiveTab('budget')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'budget' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          🎯 Department Budget
-        </button>
-        <button onClick={() => setActiveTab('fixed-assets')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'fixed-assets' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          🏛️ Fixed Assets
-        </button>
-        <button onClick={() => setActiveTab('financial-statements')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'financial-statements' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📈 Financial Statements
-        </button>
-        <button onClick={() => setActiveTab('audit-trail')} className={`px-3 py-1.5 rounded-xl font-bold text-xs shrink-0 transition ${activeTab === 'audit-trail' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`}>
-          📜 Audit Trail
-        </button>
-      </div>
+      {/* TAB 1: LIVE EXECUTIVE OVERVIEW */}
+      {activeTab === 'overview' && (
+        loading ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 flex flex-col items-center gap-2 text-slate-500">
+            <Loader2 size={28} className="animate-spin text-blue-600" />
+            <p className="text-xs font-semibold">Loading live General Ledger positions...</p>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Live KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                <div className="flex items-center justify-between text-emerald-600">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider">Net School Income</span>
+                  <TrendingUp size={16} />
+                </div>
+                <p className="text-2xl font-extrabold text-slate-900 font-mono mt-2">{fmtMoney(kpis.totalIncome)}</p>
+                <p className="text-[11px] text-slate-500 mt-1">Tuition, levies, donations & operating income</p>
+              </div>
 
-      {/* 1. FINANCIAL DASHBOARD */}
-      {activeTab === 'dashboard' && (
-        <div className="space-y-6">
-          <div className="grid sm:grid-cols-4 gap-4">
-            <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-2xs space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Revenue</p>
-              <p className="text-2xl font-black text-emerald-600">₦185,400,000</p>
-              <p className="text-[10px] font-bold text-emerald-700 flex items-center gap-1"><ArrowUpRight size={12} /> +14.2% vs Last Session</p>
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                <div className="flex items-center justify-between text-rose-600">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider">Total Expenses</span>
+                  <TrendingDown size={16} />
+                </div>
+                <p className="text-2xl font-extrabold text-slate-900 font-mono mt-2">{fmtMoney(kpis.totalExpenses)}</p>
+                <p className="text-[11px] text-slate-500 mt-1">All posted operational & staff expenses</p>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                <div className="flex items-center justify-between text-blue-600">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider">Net Surplus / (Deficit)</span>
+                  <Scale size={16} />
+                </div>
+                <p className={`text-2xl font-extrabold font-mono mt-2 ${(kpis.netSurplusOrDeficit || 0) >= 0 ? 'text-blue-900' : 'text-rose-700'}`}>
+                  {fmtMoney(kpis.netSurplusOrDeficit)}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-1">Income minus expenses from General Ledger</p>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                <div className="flex items-center justify-between text-indigo-600">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider">Cash & Bank Balance</span>
+                  <Wallet size={16} />
+                </div>
+                <p className="text-2xl font-extrabold text-slate-900 font-mono mt-2">{fmtMoney(kpis.totalCashAndBank)}</p>
+                <p className="text-[11px] text-slate-500 mt-1">Combined Cash, Bank & Gateway balances</p>
+              </div>
             </div>
-            <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-2xs space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Operating Expenses</p>
-              <p className="text-2xl font-black text-rose-600">₦42,100,000</p>
-              <p className="text-[10px] font-bold text-rose-700 flex items-center gap-1"><ArrowDownRight size={12} /> Within Budget Allocation</p>
+
+            {/* Balance Sheet Snapshot & Receivables */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                <h3 className="text-xs font-extrabold uppercase text-slate-600">Balance Sheet Equation</h3>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between"><span>Total Assets</span><strong className="font-mono">{fmtMoney(kpis.totalAssets)}</strong></div>
+                  <div className="flex justify-between"><span>Total Liabilities</span><strong className="font-mono">{fmtMoney(kpis.totalLiabilities)}</strong></div>
+                  <div className="flex justify-between"><span>Total Equity & Surplus</span><strong className="font-mono">{fmtMoney(kpis.totalEquity)}</strong></div>
+                  <div className="flex justify-between pt-2 border-t border-slate-100 text-amber-800">
+                    <span>PTA / Third-Party Trust Held</span>
+                    <strong className="font-mono">{fmtMoney(kpis.thirdPartyTrustHeld)}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                <h3 className="text-xs font-extrabold uppercase text-slate-600">Student Fee Receivables</h3>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between"><span>Total Fees Billed</span><strong className="font-mono">{fmtMoney(dashboard?.receivablesSummary?.totalBilled)}</strong></div>
+                  <div className="flex justify-between text-emerald-700"><span>Fees Collected</span><strong className="font-mono">{fmtMoney(dashboard?.receivablesSummary?.totalCollected)}</strong></div>
+                  <div className="flex justify-between text-amber-700"><span>Outstanding Receivables</span><strong className="font-mono">{fmtMoney(dashboard?.receivablesSummary?.totalOutstanding)}</strong></div>
+                  <div className="flex justify-between text-slate-600"><span>Discounts & Waivers</span><strong className="font-mono">{fmtMoney((dashboard?.receivablesSummary?.totalDiscounts || 0) + (dashboard?.receivablesSummary?.totalWaivers || 0))}</strong></div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold uppercase text-slate-600">Cash, Bank & Gateway Accounts</h3>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('accounts-journals')}
+                    className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    Manage
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {(dashboard?.financialAccounts || financialAccounts).map((fa: any) => (
+                    <div key={fa.id} className="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-50 border border-slate-100">
+                      <div>
+                        <p className="font-bold text-slate-900">{fa.name}</p>
+                        <p className="text-[10px] text-slate-500">{fa.accountType} • GL {fa.glCode || fa.glAccount?.code}</p>
+                      </div>
+                      <strong className="font-mono text-slate-900">{fmtMoney(fa.currentBalance)}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-2xs space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Net Surplus</p>
-              <p className="text-2xl font-black text-indigo-600">₦143,300,000</p>
-              <p className="text-[10px] font-bold text-indigo-700">Healthy Working Capital</p>
-            </div>
-            <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-2xs space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Bank Balance Liquidity</p>
-              <p className="text-2xl font-black text-slate-900">₦98,200,000</p>
-              <p className="text-[10px] font-bold text-slate-500">2 Active Accounts</p>
+
+            {/* Quick Launch All 8 Reports */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">Generate & Export All 8 Financial Reports</h3>
+                <p className="text-xs text-slate-500">
+                  Trial Balance, General Ledger, Income Account, Expenses Account, Income & Expenses, Account Statement, Balance Sheet & Transaction Report (PDF, Excel & CSV).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('reports')}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <BarChart3 size={14} /> Open 8-Report Suite
+              </button>
             </div>
           </div>
-        </div>
+        )
       )}
 
-      {/* 2. INCOME */}
-      {activeTab === 'income' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="font-black text-base text-slate-900">Non-Fee Income & Revenue Receipts</h3>
-            <button onClick={() => alert('Record Non-Fee Income...')} className="px-4 py-2 bg-emerald-600 text-white font-bold text-xs rounded-xl">+ Record Income</button>
-          </div>
-          <Table>
-            <TableHeader><TableRow><TableHead>Ref ID</TableHead><TableHead>Category / Description</TableHead><TableHead>Payer / Source</TableHead><TableHead>Payment Method</TableHead><TableHead>Date</TableHead><TableHead className="text-right">Amount (₦)</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {incomeEntries.map(i => (
-                <TableRow key={i.id}>
-                  <TableCell className="font-mono font-bold text-emerald-700">{i.id}</TableCell>
-                  <TableCell className="font-bold text-slate-900">{i.category}</TableCell>
-                  <TableCell className="text-xs text-slate-600">{i.payer}</TableCell>
-                  <TableCell className="text-xs font-semibold text-slate-700">{i.method}</TableCell>
-                  <TableCell className="font-mono text-xs text-slate-500">{i.date}</TableCell>
-                  <TableCell className="text-right font-mono font-black text-emerald-700">₦{i.amount.toLocaleString()}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+      {/* TAB 2: ALL 8 FINANCIAL REPORTS */}
+      {activeTab === 'reports' && (
+        <FinancialReportsViewer
+          sessions={sessions}
+          classes={classes}
+          coaAccounts={coaAccounts}
+          financialAccounts={financialAccounts}
+        />
       )}
 
-      {/* 3. EXPENSES */}
-      {activeTab === 'expenses' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="font-black text-base text-slate-900">Expense Vouchers & Payment Ledgers</h3>
-            <button onClick={() => alert('Create Expense Voucher...')} className="px-4 py-2 bg-rose-600 text-white font-bold text-xs rounded-xl">+ Raise Expense Voucher</button>
-          </div>
-          <Table>
-            <TableHeader><TableRow><TableHead>Voucher ID</TableHead><TableHead>Category / Description</TableHead><TableHead>Vendor / Beneficiary</TableHead><TableHead>Approved By</TableHead><TableHead>Date</TableHead><TableHead className="text-right">Amount (₦)</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {expenseEntries.map(e => (
-                <TableRow key={e.id}>
-                  <TableCell className="font-mono font-bold text-rose-700">{e.voucher}</TableCell>
-                  <TableCell className="font-bold text-slate-900">{e.category}</TableCell>
-                  <TableCell className="text-xs text-slate-600">{e.vendor}</TableCell>
-                  <TableCell className="text-xs font-semibold text-slate-700">{e.approvedBy}</TableCell>
-                  <TableCell className="font-mono text-xs text-slate-500">{e.date}</TableCell>
-                  <TableCell className="text-right font-mono font-black text-rose-700">₦{e.amount.toLocaleString()}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+      {/* TAB 3: INCOME, EXPENSES & APPROVALS */}
+      {activeTab === 'income-expenses' && (
+        <IncomeExpensesAndApprovalsPanel
+          coaAccounts={coaAccounts}
+          financialAccounts={financialAccounts}
+          sessions={sessions}
+          permissions={permissions}
+          onRefreshAll={loadAll}
+        />
       )}
 
-      {/* 4. PAYROLL */}
-      {activeTab === 'payroll' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">Monthly Staff Payroll Disbursement Ledgers</h3>
-          <p className="text-xs text-slate-500 font-medium">July 2026 Payroll: Total Net Salaries ₦13,365,000 • PAYE Tax ₦1,420,000 • Pension ₦940,000.</p>
-        </div>
+      {/* TAB 4: COA, BANKS, OPENING BALANCES & JOURNALS */}
+      {activeTab === 'accounts-journals' && (
+        <AccountsAndJournalsPanel
+          coaAccounts={coaAccounts}
+          financialAccounts={financialAccounts}
+          sessions={sessions}
+          permissions={permissions}
+          onRefreshAll={loadAll}
+        />
       )}
 
-      {/* 5. GENERAL LEDGER */}
-      {activeTab === 'general-ledger' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">Double-Entry General Ledger & Chart of Accounts</h3>
-          <p className="text-xs text-slate-500 font-medium">Assets, Liabilities, Equity, Revenue, and Expense Control Accounts.</p>
-        </div>
+      {/* TAB 5: BANK RECONCILIATION & PERIOD LOCKS */}
+      {activeTab === 'reconciliation' && (
+        <ReconciliationAndPeriodsPanel
+          coaAccounts={coaAccounts}
+          financialAccounts={financialAccounts}
+          sessions={sessions}
+          permissions={permissions}
+          onRefreshAll={loadAll}
+        />
       )}
 
-      {/* 6. CASHBOOK */}
-      {activeTab === 'cashbook' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">Daily Petty Cash & Cashbook Inflow/Outflow Register</h3>
-          <p className="text-xs text-slate-500 font-medium">Opening Cash Balance: ₦250,000 • Total Disbursed: ₦85,000 • Closing Cash: ₦165,000.</p>
-        </div>
-      )}
-
-      {/* 7. BANK ACCOUNTS */}
-      {activeTab === 'bank-accounts' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">School Commercial Bank Accounts & Reconciliation</h3>
-          <Table>
-            <TableHeader><TableRow><TableHead>Account Ref</TableHead><TableHead>Bank Name</TableHead><TableHead>Account Number</TableHead><TableHead>Account Name</TableHead><TableHead className="text-right">Ledger Balance (₦)</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {bankAccounts.map(b => (
-                <TableRow key={b.id}>
-                  <TableCell className="font-mono font-bold text-slate-800">{b.id}</TableCell>
-                  <TableCell className="font-bold text-slate-900">{b.bankName}</TableCell>
-                  <TableCell className="font-mono text-xs font-bold text-slate-700">{b.accountNo}</TableCell>
-                  <TableCell className="text-xs text-slate-600">{b.accountName}</TableCell>
-                  <TableCell className="text-right font-mono font-black text-emerald-700">₦{b.balance.toLocaleString()}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      {/* 8. BUDGET */}
-      {activeTab === 'budget' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">Annual Departmental Budget Allocation & Variance</h3>
-          <p className="text-xs text-slate-500 font-medium font-medium">Academic Dept: ₦22M Allocated (72% Utilized) • Admin Dept: ₦15M Allocated (68% Utilized).</p>
-        </div>
-      )}
-
-      {/* 9. FIXED ASSETS */}
-      {activeTab === 'fixed-assets' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">Fixed Asset Valuation & Depreciation Schedule</h3>
-          <p className="text-xs text-slate-500 font-medium font-medium">Campus Buildings: ₦65M • Vehicles & Buses: ₦8.5M • Equipment: ₦2.8M.</p>
-        </div>
-      )}
-
-      {/* 10. FINANCIAL STATEMENTS */}
-      {activeTab === 'financial-statements' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4 max-w-xl mx-auto text-center">
-          <FileText size={32} className="text-emerald-600 mx-auto" />
-          <h3 className="font-black text-base text-slate-900">Audited Financial Statements</h3>
-          <p className="text-xs text-slate-500 font-medium">Generate Profit & Loss (P&L), Balance Sheet, and Cashflow Statements.</p>
-          <button onClick={() => alert('Exporting Audited P&L Statement...')} className="px-5 py-2.5 bg-emerald-600 text-white font-bold text-xs rounded-xl">Generate P&L & Balance Sheet</button>
-        </div>
-      )}
-
-      {/* 11. AUDIT TRAIL */}
-      {activeTab === 'audit-trail' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-base text-slate-900">Financial Transaction Security Audit Trail</h3>
-          <Table>
-            <TableHeader><TableRow><TableHead>Audit Ref</TableHead><TableHead>Transaction Action</TableHead><TableHead>User Account</TableHead><TableHead>IP Address</TableHead><TableHead>Date & Time</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {auditLogs.map(l => (
-                <TableRow key={l.id}>
-                  <TableCell className="font-mono font-bold text-slate-800">{l.id}</TableCell>
-                  <TableCell className="font-bold text-slate-900">{l.action}</TableCell>
-                  <TableCell className="text-xs text-slate-600">{l.user}</TableCell>
-                  <TableCell className="font-mono text-xs text-slate-500">{l.ip}</TableCell>
-                  <TableCell className="font-mono text-xs text-slate-500">{l.timestamp}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+      {/* TAB 6: PERMISSIONS & AUDIT TRAIL */}
+      {activeTab === 'permissions-audit' && (
+        <FinancePermissionsAndAuditPanel canManagePermissions={Boolean(permissions?.canManagePermissions)} />
       )}
     </div>
   )

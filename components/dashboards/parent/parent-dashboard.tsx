@@ -1984,7 +1984,29 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
                         <div className="flex items-center justify-between">
                           <div>
                             <span className="text-xs font-bold text-slate-900 block">{inv.title}</span>
-                            <span className="text-[11px] text-slate-400 font-mono">Invoice #: {inv.invoiceNo}</span>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span className="text-[11px] text-slate-400 font-mono">Invoice #: {inv.invoiceNo}</span>
+                              {(inv as any).sessionName && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                                  {(inv as any).sessionName}
+                                </span>
+                              )}
+                              {(inv as any).termLabel && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                  {(inv as any).termLabel}
+                                </span>
+                              )}
+                              {Number((inv as any).discount || 0) + Number((inv as any).waived || 0) > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">
+                                  Discount/Waiver: ₦{(Number((inv as any).discount || 0) + Number((inv as any).waived || 0)).toLocaleString()}
+                                </span>
+                              )}
+                              {Number((inv as any).refunded || 0) > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">
+                                  Refunded: ₦{Number((inv as any).refunded || 0).toLocaleString()}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <span className={`px-3 py-1 rounded-full text-[10px] font-bold ${
                             inv.status === 'PAID'
