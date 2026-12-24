@@ -118,7 +118,7 @@ export function EditFeeTypeModal({
 
     setIsSubmitting(true)
     try {
-      await apiSlice.put(endpoints.admin.feeTypeItem(feeType.id), {
+      const res = await apiSlice.put<{ success?: boolean; message?: string }>(endpoints.admin.feeTypeItem(feeType.id), {
         name: name.trim(),
         code: code.trim().toUpperCase(),
         amount: parseFloat(amount),
@@ -127,7 +127,7 @@ export function EditFeeTypeModal({
         termId: Number(termId),
         active,
       })
-      toast.success(`Fee Type '${name}' updated successfully!`)
+      toast.success(res?.message || `Fee Type '${name}' updated successfully!`)
       onSaved()
       onClose()
     } catch (err: any) {
