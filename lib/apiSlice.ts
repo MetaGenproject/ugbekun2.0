@@ -301,6 +301,8 @@ export const endpoints = {
     batchInvoicesPreview: (query: string) => `${BASE_URL}/admin/finances/invoices/batch-preview${query}`,
     batchInvoicesGenerate: `${BASE_URL}/admin/finances/invoices/batch-generate`,
     downloadInvoicePdf: (id: number) => `${BASE_URL}/admin/finances/invoices/${id}/pdf`,
+    downloadReceiptPdf: (invoiceId: number, paymentId?: number | string | null) =>
+      `${BASE_URL}/admin/finances/invoices/${invoiceId}/receipt-pdf${paymentId ? `?paymentId=${encodeURIComponent(String(paymentId))}` : ''}`,
     downloadBatchInvoicesPdf: (query: string) => `${BASE_URL}/admin/finances/invoices/batch-pdf${query}`,
     deleteInvoice: (id: number) => `${BASE_URL}/admin/finances/invoices/${id}`,
     voidInvoice: (id: number) => `${BASE_URL}/admin/finances/invoices/${id}/void`,
@@ -743,6 +745,8 @@ export const endpoints = {
       return `${BASE_URL}/parent/child/${studentId}/export-pdf?${sp.toString()}`
     },
     childInvoices: (studentId: number) => `${BASE_URL}/parent/child/${studentId}/invoices`,
+    childReceiptPdf: (studentId: number, invoiceId: number, paymentId?: number | string | null) =>
+      `${BASE_URL}/parent/child/${studentId}/invoices/${invoiceId}/receipt-pdf${paymentId ? `?paymentId=${encodeURIComponent(String(paymentId))}` : ''}`,
     payChildInvoice: (studentId: number, invoiceId: number) => `${BASE_URL}/parent/child/${studentId}/invoices/${invoiceId}/pay`,
     verifyChildPayment: `${BASE_URL}/parent/payments/verify`,
     childTimetable: (studentId: number) => `${BASE_URL}/parent/child/${studentId}/timetable`,

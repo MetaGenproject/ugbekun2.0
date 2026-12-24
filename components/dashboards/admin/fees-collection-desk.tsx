@@ -15,6 +15,7 @@ import {
   User,
   ArrowRight,
   Printer,
+  Download,
   RefreshCw,
   Plus,
   TrendingUp,
@@ -83,6 +84,24 @@ export function FeesCollectionDesk({
 
   // Receipt Modal State
   const [activeReceipt, setActiveReceipt] = useState<any | null>(null)
+  const [downloadingReceiptId, setDownloadingReceiptId] = useState<number | null>(null)
+
+  const handleDownloadPaymentReceipt = async (invoiceId: number, paymentId?: number, ref?: string) => {
+    const key = paymentId || invoiceId
+    setDownloadingReceiptId(key)
+    try {
+      const safeRef = String(ref || `REC-${key}`).replace(/[\/\\\s]+/g, '_')
+      await apiSlice.download(
+        endpoints.admin.downloadReceiptPdf(invoiceId, paymentId),
+        `Receipt_${safeRef}.pdf`
+      )
+      toast.success('Official fee receipt downloaded!')
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to download receipt PDF.')
+    } finally {
+      setDownloadingReceiptId(null)
+    }
+  }
   const [showReceiptModal, setShowReceiptModal] = useState(false)
 
   // Deletion States
@@ -654,9 +673,24 @@ export function FeesCollectionDesk({
                                 })
                                 setShowReceiptModal(true)
                               }}
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition"
+                              title="Preview & Print Receipt"
                             >
-                              <Printer size={12} /> Receipt
+                              <Printer size={12} /> Print
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadPaymentReceipt(pm.invoice.id, pm.id, pm.reference)}
+                              disabled={downloadingReceiptId === (pm.id || pm.invoice.id)}
+                              className="px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                              title="Download PDF Receipt"
+                            >
+                              {downloadingReceiptId === (pm.id || pm.invoice.id) ? (
+                                <Loader2 size={12} className="animate-spin" />
+                              ) : (
+                                <Download size={12} />
+                              )}
+                              Download
                             </button>
                             <button
                               type="button"
@@ -734,11 +768,27 @@ export function FeesCollectionDesk({
                             setActiveReceipt(rp)
                             setShowReceiptModal(true)
                           }}
-                          className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg cursor-pointer"
+                          className="px-2 py-1 text-slate-700 hover:text-white hover:bg-slate-900 bg-slate-100 rounded-lg cursor-pointer font-bold text-[11px] flex items-center gap-1 transition"
                           title="Print Receipt"
                         >
-                          <Printer size={13} />
+                          <Printer size={12} /> Print
                         </button>
+                        {rp.invoice?.id && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPaymentReceipt(rp.invoice.id, rp.id, rp.reference)}
+                            disabled={downloadingReceiptId === (rp.id || rp.invoice.id)}
+                            className="px-2 py-1 text-emerald-700 hover:text-white hover:bg-emerald-600 bg-emerald-50 rounded-lg cursor-pointer font-bold text-[11px] flex items-center gap-1 transition disabled:opacity-50"
+                            title="Download Receipt PDF"
+                          >
+                            {downloadingReceiptId === (rp.id || rp.invoice.id) ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                              <Download size={12} />
+                            )}
+                            Download
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleDeletePayment(rp.id, Number(rp.amount), rp.reference)}
@@ -919,6 +969,15 @@ export function FeesCollectionDesk({
         isOpen={showReceiptModal}
         onClose={() => setShowReceiptModal(false)}
         receipt={activeReceipt}
+        allowSignatureUpload={true}
+        downloadUrl={
+          activeReceipt?.invoice?.id
+            ? endpoints.admin.downloadReceiptPdf(
+                Number(activeReceipt.invoice.id),
+                activeReceipt.id || undefined
+              )
+            : null
+        }
       />
     </div>
   )

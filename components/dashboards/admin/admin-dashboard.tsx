@@ -98,6 +98,9 @@ export interface BranchStats {
   feeCollected?: number
   feeOutstanding?: number
   feeExpected?: number
+  feeTermCollected?: number
+  feeTermOutstanding?: number
+  feeTermExpected?: number
   admissions?: number
   settings?: {
     academicSession?: string
@@ -211,6 +214,7 @@ function SectionBanner({
 
 export function AdminDashboard({ user, activeSection = 'overview', branchStats: branchStatsProp, onNavigate }: DashboardProps) {
   const [stats, setStats] = useState<BranchStats | null>(branchStatsProp ?? null)
+  const [feeOverviewScope, setFeeOverviewScope] = useState<'term' | 'all'>('all')
   const [statsError, setStatsError] = useState<string | null>(null)
   const [isLoadingStats, setIsLoadingStats] = useState(!branchStatsProp)
 
@@ -925,6 +929,17 @@ export function AdminDashboard({ user, activeSection = 'overview', branchStats: 
     return <SchoolCalendar user={user} />
   }
 
+  const liveFeeCollected = Number(feeOverviewScope === 'term' ? (stats?.feeTermCollected ?? stats?.feeCollected ?? 0) : (stats?.feeCollected ?? 0))
+  const liveFeeOutstanding = Number(feeOverviewScope === 'term' ? (stats?.feeTermOutstanding ?? stats?.feeOutstanding ?? 0) : (stats?.feeOutstanding ?? 0))
+  const liveFeeExpected = Number(feeOverviewScope === 'term' ? (stats?.feeTermExpected ?? stats?.feeExpected ?? 0) : (stats?.feeExpected ?? 0))
+  const liveCollectedPct = liveFeeExpected > 0 ? Math.min(100, Math.round((liveFeeCollected / liveFeeExpected) * 100)) : 0
+  const liveOutstandingPct = liveFeeExpected > 0 ? Math.min(100, Math.round((liveFeeOutstanding / liveFeeExpected) * 100)) : 0
+  const topFeeCollected = Number(stats?.feeCollected ?? 0)
+  const formatCompactNaira = (amount: number) => {
+    if (amount >= 1_000_000) return `₦${(amount / 1_000_000).toFixed(2).replace(/\.00$/, '')}M`
+    return `₦${amount.toLocaleString()}`
+  }
+
   const activities = [
     {
       user: 'Mrs. Adams',
@@ -1107,12 +1122,12 @@ export function AdminDashboard({ user, activeSection = 'overview', branchStats: 
           </div>
           <div>
             <span className="text-2xl font-black text-slate-900 tracking-tight block">
-              {stats?.feeCollected ? '₦' + (stats.feeCollected >= 1000000 ? (stats.feeCollected / 1000000).toFixed(1) + 'M' : stats.feeCollected.toLocaleString()) : '₦8.6M'}
+              {formatCompactNaira(topFeeCollected)}
             </span>
             <span className="text-xs font-bold text-slate-500">Fee Collected</span>
           </div>
           <div className="text-[11px] font-bold text-emerald-600 flex items-center gap-1">
-            <span>● This term</span>
+            <span>● Live DB total</span>
           </div>
         </div>
       </div>
@@ -1250,9 +1265,13 @@ export function AdminDashboard({ user, activeSection = 'overview', branchStats: 
         <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-2xs flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-extrabold text-sm text-slate-900">School Fees Overview</h3>
-            <select className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 outline-none">
-              <option>This Term</option>
-              <option>Annual</option>
+            <select
+              value={feeOverviewScope}
+              onChange={(e) => setFeeOverviewScope(e.target.value as 'term' | 'all')}
+              className="text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 outline-none cursor-pointer"
+            >
+              <option value="all">All Time</option>
+              <option value="term">This Term</option>
             </select>
           </div>
 
@@ -1261,32 +1280,32 @@ export function AdminDashboard({ user, activeSection = 'overview', branchStats: 
               <div className="flex justify-between items-baseline mb-1">
                 <span className="text-xs font-bold text-slate-500">Collected</span>
                 <span className="text-sm font-black text-slate-900">
-                  {stats?.feeCollected ? '₦' + stats.feeCollected.toLocaleString() : '₦8,600,000'}
+                  ₦{liveFeeCollected.toLocaleString()}
                 </span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden flex">
-                <div className="bg-emerald-500 h-full rounded-full" style={{ width: '77%' }} />
+                <div className="bg-emerald-500 h-full rounded-full transition-all duration-300" style={{ width: `${liveCollectedPct}%` }} />
               </div>
-              <span className="text-[10px] font-extrabold text-slate-400 block text-right mt-0.5">77%</span>
+              <span className="text-[10px] font-extrabold text-slate-400 block text-right mt-0.5">{liveCollectedPct}%</span>
             </div>
 
             <div>
               <div className="flex justify-between items-baseline mb-1">
                 <span className="text-xs font-bold text-rose-500">Outstanding</span>
                 <span className="text-sm font-black text-rose-600">
-                  {stats?.feeOutstanding ? '₦' + stats.feeOutstanding.toLocaleString() : '₦2,400,000'}
+                  ₦{liveFeeOutstanding.toLocaleString()}
                 </span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden flex">
-                <div className="bg-rose-500 h-full rounded-full" style={{ width: '23%' }} />
+                <div className="bg-rose-500 h-full rounded-full transition-all duration-300" style={{ width: `${liveOutstandingPct}%` }} />
               </div>
-              <span className="text-[10px] font-extrabold text-slate-400 block text-right mt-0.5">23%</span>
+              <span className="text-[10px] font-extrabold text-slate-400 block text-right mt-0.5">{liveOutstandingPct}%</span>
             </div>
 
             <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
               <span className="text-xs font-extrabold text-slate-500 uppercase">Total Expected</span>
               <span className="text-sm font-black text-slate-900">
-                {stats?.feeExpected ? '₦' + stats.feeExpected.toLocaleString() : '₦11,000,000'}
+                ₦{liveFeeExpected.toLocaleString()}
               </span>
             </div>
           </div>

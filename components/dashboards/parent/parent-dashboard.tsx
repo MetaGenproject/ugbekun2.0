@@ -35,11 +35,14 @@ import {
   Sparkles,
   MessageSquare,
   Building2,
+  Printer,
+  Receipt,
 } from 'lucide-react'
 import { apiSlice, endpoints } from '@/lib/apiSlice'
 import { getAvatarUrl } from '@/lib/avatar'
 import { showSystemStatus, resolveHttpStatus } from '@/lib/systemStatus'
 import { SchoolHeader } from '../school-header'
+import { FeeReceiptModal, type ReceiptBrandingOverride } from '../admin/fee-management-modals'
 import {
   StudentAttendanceReport,
   type StudentAttendanceReportData,
@@ -397,6 +400,9 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
   // Filters for Billing
   const [calendarView, setCalendarView] = useState<'events' | 'timetable'>('events')
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceData | null>(null)
+  const [receiptBranding, setReceiptBranding] = useState<ReceiptBrandingOverride | null>(null)
+  const [activeReceipt, setActiveReceipt] = useState<any | null>(null)
+  const [downloadingReceiptKey, setDownloadingReceiptKey] = useState<string | null>(null)
 
   // Dynamic Reminders State computed from actual database data
   const [completedReminders, setCompletedReminders] = useState<Record<string, boolean>>({})
@@ -703,6 +709,7 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
           success: boolean
           invoices: InvoiceData[]
           schoolBank: SchoolBankData | null
+          schoolBranding?: ReceiptBrandingOverride | null
           totalFeeAmount: number
           totalPaidAmount: number
           totalBalance: number
@@ -711,6 +718,7 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
         if (invoicesRes.success) {
           setInvoices(invoicesRes.invoices)
           setSchoolBank(invoicesRes.schoolBank)
+          setReceiptBranding(invoicesRes.schoolBranding || null)
           setTotalFeeAmount(invoicesRes.totalFeeAmount)
           setTotalPaidAmount(invoicesRes.totalPaidAmount)
           setTotalBalance(invoicesRes.totalBalance)
@@ -791,6 +799,48 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
     } finally {
       setPayingInvoiceId(null)
     }
+  }
+
+  const handleDownloadChildReceipt = async (inv: InvoiceData, payment?: InvoicePayment | null) => {
+    if (!selectedChildId) return
+    const key = `${inv.id}-${payment?.id || 'latest'}`
+    setDownloadingReceiptKey(key)
+    try {
+      const refNo = payment?.transactionRef || `REC-${payment?.id || inv.invoiceNo}`
+      const safeRef = String(refNo).replace(/[\/\\\s]+/g, '_')
+      await apiSlice.download(
+        endpoints.parent.childReceiptPdf(selectedChildId, inv.id, payment?.id),
+        `Receipt_${safeRef}.pdf`
+      )
+    } catch (err: any) {
+      showSystemStatus(resolveHttpStatus(500, err?.message || 'Failed to download receipt PDF.'))
+    } finally {
+      setDownloadingReceiptKey(null)
+    }
+  }
+
+  const handlePreviewChildReceipt = (inv: InvoiceData, payment?: InvoicePayment | null) => {
+    const chosen = payment || inv.payments?.[0] || null
+    setActiveReceipt({
+      id: chosen?.id,
+      amount: chosen ? Number(chosen.amount || 0) : Number(inv.paidAmount || 0),
+      method: chosen?.paymentMethod || 'CASH',
+      reference: chosen?.transactionRef || `REC-${chosen?.id || inv.id}`,
+      paidAt: chosen?.paidAt || inv.createdAt,
+      student: {
+        firstName: profile?.firstName || activeChild?.firstName || '',
+        lastName: profile?.lastName || activeChild?.lastName || '',
+        registerNo: profile?.registerNo || activeChild?.registerNo || '—',
+        className: profile?.className || activeChild?.className || 'Classroom',
+        sectionName: profile?.sectionName || activeChild?.sectionName || '',
+      },
+      invoice: {
+        id: inv.id,
+        invoiceNo: inv.invoiceNo,
+        termLabel: (inv as any).termLabel || profile?.currentTerm || 'Current Term',
+        balanceAmount: inv.balance,
+      },
+    })
   }
 
   // Export PDF Report Card
@@ -2033,16 +2083,94 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
                             <span className="font-extrabold text-rose-600">₦{inv.balance.toLocaleString()}</span>
                           </div>
                         </div>
-                        {paymentGateway?.enabled && inv.balance > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handlePayInvoice(inv.id)}
-                            disabled={payingInvoiceId === inv.id}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
-                          >
-                            {payingInvoiceId === inv.id ? <Loader2 size={13} className="animate-spin" /> : <CreditCard size={13} />}
-                            Pay now with {paymentGateway.provider === 'flutterwave' ? 'Flutterwave' : 'Paystack'}
-                          </button>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Actions</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {paymentGateway?.enabled && inv.balance > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handlePayInvoice(inv.id)}
+                                disabled={payingInvoiceId === inv.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                {payingInvoiceId === inv.id ? <Loader2 size={13} className="animate-spin" /> : <CreditCard size={13} />}
+                                Pay now with {paymentGateway.provider === 'flutterwave' ? 'Flutterwave' : 'Paystack'}
+                              </button>
+                            )}
+
+                            {(inv.paidAmount > 0 || (inv.payments && inv.payments.length > 0)) ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePreviewChildReceipt(inv, inv.payments?.[0])}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer transition"
+                                >
+                                  <Printer size={13} />
+                                  Print Receipt
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadChildReceipt(inv, inv.payments?.[0])}
+                                  disabled={downloadingReceiptKey === `${inv.id}-${inv.payments?.[0]?.id || 'latest'}`}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer transition disabled:opacity-60"
+                                >
+                                  {downloadingReceiptKey === `${inv.id}-${inv.payments?.[0]?.id || 'latest'}` ? (
+                                    <Loader2 size={13} className="animate-spin" />
+                                  ) : (
+                                    <Download size={13} />
+                                  )}
+                                  Download Receipt
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">
+                                Receipt available once payment is recorded
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Individual Payment Receipts when multiple installments exist */}
+                        {inv.payments && inv.payments.length > 1 && (
+                          <div className="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 text-xs space-y-2">
+                            <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1">
+                              <Receipt size={12} /> Payment Receipts ({inv.payments.length})
+                            </span>
+                            <div className="divide-y divide-emerald-100">
+                              {inv.payments.map((pm) => {
+                                const pmKey = `${inv.id}-${pm.id}`
+                                return (
+                                  <div key={pm.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                      <span className="font-bold text-slate-900">₦{Number(pm.amount || 0).toLocaleString()}</span>{' '}
+                                      <span className="text-[10px] text-slate-500 uppercase">via {pm.paymentMethod || 'CASH'}</span>
+                                      <span className="text-[10px] text-slate-400 ml-2">
+                                        {pm.transactionRef || `REC-${pm.id}`} • {new Date(pm.paidAt).toLocaleDateString('en-GB')}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePreviewChildReceipt(inv, pm)}
+                                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-900 hover:text-white text-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                      >
+                                        <Printer size={11} /> Print
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadChildReceipt(inv, pm)}
+                                        disabled={downloadingReceiptKey === pmKey}
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-60"
+                                      >
+                                        {downloadingReceiptKey === pmKey ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
+                                        Download Receipt
+                                      </button>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
                         )}
 
                         {/* Itemized breakdown */}
@@ -2618,6 +2746,24 @@ export function ParentDashboard({ user, activeSection, onNavigate }: DashboardPr
           </div>
         </div>
       )}
+
+      {/* OFFICIAL FEE PAYMENT VOUCHER & RECEIPT MODAL (IDENTICAL TO ADMIN) */}
+      <FeeReceiptModal
+        isOpen={Boolean(activeReceipt)}
+        onClose={() => setActiveReceipt(null)}
+        receipt={activeReceipt}
+        allowSignatureUpload={false}
+        brandingOverride={receiptBranding}
+        downloadUrl={
+          selectedChildId && activeReceipt?.invoice?.id
+            ? endpoints.parent.childReceiptPdf(
+                selectedChildId,
+                Number(activeReceipt.invoice.id),
+                activeReceipt.id || undefined
+              )
+            : null
+        }
+      />
 
     </div>
   )

@@ -358,7 +358,7 @@ export default function DashboardPage() {
       let aiReply = `🤖 I've analyzed your request: "${query}". `
       const lower = query.toLowerCase()
       if (lower.includes('fee') || lower.includes('payment') || lower.includes('outstanding')) {
-        aiReply += `Database records show ₦${(branchStats?.feeCollected || 8600000).toLocaleString()} collected and ₦${(branchStats?.feeOutstanding || 2400000).toLocaleString()} in outstanding fees. Automated reminders have been queued for parents.`
+        aiReply += `Database records show ₦${Number(branchStats?.feeCollected ?? 0).toLocaleString()} collected and ₦${Number(branchStats?.feeOutstanding ?? 0).toLocaleString()} in outstanding fees.`
       } else if (lower.includes('student') || lower.includes('enrolment') || lower.includes('attendance')) {
         aiReply += `There are currently ${branchStats?.students || 1245} enrolled students with an overall attendance rate of 94% today.`
       } else if (lower.includes('teacher') || lower.includes('staff') || lower.includes('lesson')) {

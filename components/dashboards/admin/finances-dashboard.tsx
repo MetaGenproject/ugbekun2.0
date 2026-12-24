@@ -580,23 +580,55 @@ export function FinancesDashboard() {
     }
   }
 
-  // 1-Click Single Invoice PDF Download
+  // 1-Click Single Invoice PDF Download (or Receipt PDF when paid)
   const handleDownloadSingleInvoicePdf = async (invoice: Invoice) => {
     setDownloadingInvoiceId(invoice.id)
-    toast.info(`Generating official PDF invoice #${invoice.invoiceNo}…`)
+    const hasPayment = Number(invoice.paidAmount || 0) > 0
+    toast.info(
+      hasPayment
+        ? `Generating official fee receipt PDF for #${invoice.invoiceNo}…`
+        : `Generating official invoice PDF #${invoice.invoiceNo}…`
+    )
 
     try {
       const safeInvoiceNo = invoice.invoiceNo.replace(/[\/\\]/g, '_')
-      await apiSlice.download(
-        endpoints.admin.downloadInvoicePdf(invoice.id),
-        `Invoice_${safeInvoiceNo}.pdf`
-      )
-      toast.success(`Invoice #${invoice.invoiceNo} downloaded!`)
+      if (hasPayment) {
+        await apiSlice.download(
+          endpoints.admin.downloadReceiptPdf(invoice.id),
+          `Receipt_${safeInvoiceNo}.pdf`
+        )
+        toast.success(`Fee receipt for #${invoice.invoiceNo} downloaded!`)
+      } else {
+        await apiSlice.download(
+          endpoints.admin.downloadInvoicePdf(invoice.id),
+          `Invoice_${safeInvoiceNo}.pdf`
+        )
+        toast.success(`Invoice #${invoice.invoiceNo} downloaded!`)
+      }
     } catch (err: any) {
-      toast.error(err.message || 'Failed to download invoice PDF.')
+      toast.error(err.message || 'Failed to download PDF.')
     } finally {
       setDownloadingInvoiceId(null)
     }
+  }
+
+  const handleOpenInvoiceReceipt = (invoice: Invoice) => {
+    const payments = ((invoice as any).payments || []) as any[]
+    const latestPayment =
+      payments.find((p) => String(p.status || 'SUCCESSFUL').toUpperCase() === 'SUCCESSFUL') ||
+      payments[0] ||
+      null
+
+    setActiveReceiptModalData({
+      id: latestPayment?.id,
+      amount: latestPayment ? Number(latestPayment.amount || 0) : Number(invoice.paidAmount || 0),
+      method: latestPayment?.method || 'CASH',
+      reference: latestPayment?.reference || `REC-${latestPayment?.id || invoice.id}`,
+      notes: latestPayment?.notes || '',
+      paidAt: latestPayment?.paidAt || invoice.issuedAt || new Date().toISOString(),
+      student: invoice.student,
+      invoice,
+    })
   }
 
   // 1-Click Batch Class Section Invoices PDF Download
@@ -1578,20 +1610,33 @@ export function FinancesDashboard() {
                           </span>
                         </td>
                         <td className="p-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* 1-Click PDF Download */}
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {Number(inv.paidAmount || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenInvoiceReceipt(inv)}
+                                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
+                                title="Preview or Print Official Receipt"
+                              >
+                                <Printer size={12} />
+                                Print
+                              </button>
+                            )}
+
+                            {/* Clear Download Receipt / Download Invoice Button */}
                             <button
+                              type="button"
                               onClick={() => handleDownloadSingleInvoicePdf(inv)}
                               disabled={downloadingInvoiceId === inv.id}
-                              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
-                              title="Download PDF Invoice"
+                              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              title={Number(inv.paidAmount || 0) > 0 ? 'Download Official Fee Receipt PDF' : 'Download Fee Invoice PDF'}
                             >
                               {downloadingInvoiceId === inv.id ? (
                                 <Loader2 size={12} className="animate-spin" />
                               ) : (
                                 <Download size={12} />
                               )}
-                              PDF
+                              {Number(inv.paidAmount || 0) > 0 ? 'Download Receipt' : 'Download Invoice'}
                             </button>
 
                             {inv.status !== 'paid' && (
@@ -3075,6 +3120,8 @@ export function FinancesDashboard() {
           setEditingFeeType(null)
         }}
         feeType={editingFeeType}
+        sessions={sessions}
+        defaultSessionId={selectedSessionId}
         onSaved={fetchInitialData}
       />
 
@@ -3088,6 +3135,8 @@ export function FinancesDashboard() {
         feeGroup={editingFeeGroup}
         allFeeTypes={feeTypes}
         classes={classes}
+        sessions={sessions}
+        defaultSessionId={selectedSessionId}
         onSaved={fetchInitialData}
       />
 
@@ -3254,6 +3303,15 @@ export function FinancesDashboard() {
         isOpen={Boolean(activeReceiptModalData)}
         onClose={() => setActiveReceiptModalData(null)}
         receipt={activeReceiptModalData}
+        allowSignatureUpload={true}
+        downloadUrl={
+          activeReceiptModalData?.invoice?.id
+            ? endpoints.admin.downloadReceiptPdf(
+                Number(activeReceiptModalData.invoice.id),
+                activeReceiptModalData.id || undefined
+              )
+            : null
+        }
       />
     </div>
   )
