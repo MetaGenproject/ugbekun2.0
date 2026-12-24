@@ -602,12 +602,36 @@ export function FeeReceiptModal({
   const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [uploadingSig, setUploadingSig] = useState(false)
   const [localSignatureUrl, setLocalSignatureUrl] = useState<string | null>(null)
+  const [fetchedSignatureUrl, setFetchedSignatureUrl] = useState<string | null>(null)
+  const [fetchedPrincipalName, setFetchedPrincipalName] = useState<string | null>(null)
 
   useEffect(() => {
     if (!isOpen) {
       setLocalSignatureUrl(null)
+      return
     }
-  }, [isOpen])
+    if (!allowSignatureUpload) return
+
+    let active = true
+    apiSlice
+      .get<{ success?: boolean; data?: { principalSignatureUrl?: string | null; principalName?: string | null } }>(
+        endpoints.admin.systemSettings
+      )
+      .then((res) => {
+        if (!active) return
+        if (res?.data?.principalSignatureUrl) {
+          setFetchedSignatureUrl(res.data.principalSignatureUrl)
+        }
+        if (res?.data?.principalName) {
+          setFetchedPrincipalName(res.data.principalName)
+        }
+      })
+      .catch(() => null)
+
+    return () => {
+      active = false
+    }
+  }, [isOpen, allowSignatureUpload])
 
   if (!isOpen || !receipt) return null
 
@@ -637,11 +661,16 @@ export function FeeReceiptModal({
   const effectiveLogoUrl = brandingOverride?.logoUrl || branding.logoUrl || null
   const effectivePrincipalSig =
     localSignatureUrl ||
+    fetchedSignatureUrl ||
     brandingOverride?.principalSignatureUrl ||
     branding.principalSignatureUrl ||
     receipt.principalSignatureUrl ||
     null
-  const effectivePrincipalName = brandingOverride?.principalName || ''
+  const effectivePrincipalName =
+    brandingOverride?.principalName ||
+    fetchedPrincipalName ||
+    branding.principalName ||
+    ''
 
   const resolvedDownloadUrl =
     downloadUrl ||
@@ -670,17 +699,25 @@ export function FeeReceiptModal({
         reader.readAsDataURL(file)
       })
 
-      await apiSlice.post(endpoints.admin.systemSettings, {
+      const res = await apiSlice.post<{
+        success?: boolean
+        data?: { principalSignatureUrl?: string | null; principalName?: string | null }
+      }>(endpoints.admin.systemSettings, {
         signatureBase64: base64,
         signatureFileName: file.name || 'principal_signature.png',
       })
 
-      setLocalSignatureUrl(base64)
+      const savedUrl = res?.data?.principalSignatureUrl || base64
+      setLocalSignatureUrl(savedUrl)
+      setFetchedSignatureUrl(savedUrl)
+      if (res?.data?.principalName) {
+        setFetchedPrincipalName(res.data.principalName)
+      }
       await refreshBranding()
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('branch-settings-updated'))
       }
-      toast.success('Principal signature uploaded and applied to all receipts!')
+      toast.success('Principal signature uploaded and saved to all receipts!')
     } catch (err: any) {
       toast.error(err?.message || 'Failed to upload principal signature.')
     } finally {

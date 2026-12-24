@@ -23,6 +23,7 @@ export interface SchoolBrandingData {
   youtubeUrl: string | null
   logoUrl: string | null
   principalSignatureUrl: string | null
+  principalName?: string | null
   primaryColor: string
   secondaryColor: string
   idCardTheme: string
