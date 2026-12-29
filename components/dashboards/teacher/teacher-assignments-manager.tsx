@@ -112,6 +112,28 @@ interface SubmissionRow {
   } | null
   submissionType?: string
   answers?: any
+  gradingBreakdown?: {
+    totalScore: number
+    objectiveScore: number
+    objectiveMaxScore: number
+    maxPossibleScore: number
+    hasManualQuestions: boolean
+    autoGradable: boolean
+    correctCount: number
+    objectiveCount: number
+    feedbackSummary: string
+    breakdown: Array<{
+      questionId: string
+      questionText: string
+      type: 'MCQ' | 'TF' | 'THEORY'
+      points: number
+      studentAnswer: string
+      expectedAnswer: string
+      isCorrect: boolean | null
+      earnedPoints: number | null
+      requiresManual: boolean
+    }>
+  } | null
 }
 
 interface QuestionDraft {
@@ -205,7 +227,9 @@ export function TeacherAssignmentsManager() {
   const [submissions, setSubmissions] = useState<SubmissionRow[]>([])
   const [loadingSubmissions, setLoadingSubmissions] = useState(false)
   const [savingGrades, setSavingGrades] = useState(false)
+  const [autoGrading, setAutoGrading] = useState(false)
   const [savingStudentId, setSavingStudentId] = useState<number | null>(null)
+  const [inspectingRow, setInspectingRow] = useState<SubmissionRow | null>(null)
   const [submissionSearch, setSubmissionSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'MARKED' | 'AWAITING_MARKING' | 'NOT_SUBMITTED'>('ALL')
 
@@ -802,6 +826,16 @@ export function TeacherAssignmentsManager() {
     const st = submissions.find((s) => s.studentId === studentId)
     if (!st || !selectedHomework) return
 
+    if (st.score === null || st.score === undefined || Number.isNaN(Number(st.score))) {
+      toast.error(`Please enter a numeric score for ${st.name} before saving.`)
+      return
+    }
+    const maxAllowed = Number(selectedHomework.maxMarks || st.maxScore || 20)
+    if (Number(st.score) < 0 || Number(st.score) > maxAllowed) {
+      toast.error(`Score must be between 0 and ${maxAllowed}.`)
+      return
+    }
+
     try {
       setSavingStudentId(studentId)
       const res = await apiSlice.post<{ success: boolean; message?: string }>(
@@ -810,7 +844,7 @@ export function TeacherAssignmentsManager() {
           grades: [
             {
               studentId: st.studentId,
-              score: st.score !== null ? Number(st.score) : null,
+              score: Number(st.score),
               feedback: st.feedback || 'Marked by teacher',
             },
           ],
@@ -818,12 +852,24 @@ export function TeacherAssignmentsManager() {
       )
 
       if (res.success) {
-        toast.success(`Score for ${st.name} saved!`)
-        setSubmissions((prev) =>
-          prev.map((s) =>
-            s.studentId === studentId
-              ? { ...s, status: s.score !== null ? 'MARKED' : s.status }
-              : s
+        toast.success(`Score (${st.score}/${maxAllowed}) for ${st.name} saved!`)
+        const updatedSubmissions = submissions.map((s) =>
+          s.studentId === studentId
+            ? { ...s, submitted: true, status: 'MARKED' as const, feedback: st.feedback || 'Marked by teacher' }
+            : s
+        )
+        setSubmissions(updatedSubmissions)
+        if (inspectingRow?.studentId === studentId) {
+          setInspectingRow(updatedSubmissions.find((s) => s.studentId === studentId) || null)
+        }
+        // Sync counts in parent assignments list
+        const nextMarked = updatedSubmissions.filter((s) => s.status === 'MARKED').length
+        const nextSubmitted = updatedSubmissions.filter((s) => s.submitted || s.status === 'MARKED' || s.status === 'AWAITING_MARKING').length
+        setHomeworks((prev) =>
+          prev.map((h) =>
+            h.id === selectedHomework.id
+              ? { ...h, markedCount: nextMarked, submissionsCount: nextSubmitted }
+              : h
           )
         )
       } else {
@@ -833,6 +879,32 @@ export function TeacherAssignmentsManager() {
       toast.error(err.message || 'Error saving score.')
     } finally {
       setSavingStudentId(null)
+    }
+  }
+
+  // 1-Click Auto-Grade Online Objective Submissions
+  const handleAutoGradeHomework = async () => {
+    if (!selectedHomework) return
+    try {
+      setAutoGrading(true)
+      const res = await apiSlice.post<{ success: boolean; gradedCount?: number; message?: string }>(
+        endpoints.teacher.autoGradeHomework(selectedHomework.id),
+        {}
+      )
+      if (res.success) {
+        toast.success(res.message || 'Auto-grading completed.')
+        await handleOpenSubmissions(selectedHomework)
+        const refreshed = await apiSlice.get<{ success: boolean; homeworks: HomeworkItem[] }>(
+          endpoints.teacher.homeworks
+        )
+        if (refreshed.success && refreshed.homeworks) setHomeworks(refreshed.homeworks)
+      } else {
+        toast.error(res.message || 'Failed to auto-grade submissions.')
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Error running auto-grading.')
+    } finally {
+      setAutoGrading(false)
     }
   }
 
@@ -1027,8 +1099,30 @@ export function TeacherAssignmentsManager() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 w-full md:w-auto shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto shrink-0">
+              {Array.isArray(selectedHomework.questions) && selectedHomework.questions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoGradeHomework}
+                  disabled={autoGrading || loadingSubmissions}
+                  className="h-11 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider transition flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+                  title="Automatically grade all submitted online MCQ and True/False answers"
+                >
+                  {autoGrading ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" />
+                      <span>Auto-Grading...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={15} />
+                      <span>Auto-Grade Online</span>
+                    </>
+                  )}
+                </button>
+              )}
               <button
+                type="button"
                 onClick={handleSaveAllGrades}
                 disabled={savingGrades || loadingSubmissions}
                 className="h-11 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider transition flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
@@ -1269,25 +1363,40 @@ export function TeacherAssignmentsManager() {
                           </td>
 
                           <td className="p-4 text-center">
-                            {hasUploadedFile ? (
-                              <a
-                                href={downloadLink}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                download
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition border border-indigo-200 shadow-2xs"
-                                title="Click to download student write-up"
-                              >
-                                <Download size={13} />
-                                <span className="truncate max-w-[130px]">{displayFileName}</span>
-                              </a>
-                            ) : st.submitted || st.submittedAt ? (
-                              <span className="text-[11px] text-indigo-600 bg-indigo-50/70 px-2.5 py-1 rounded-lg font-semibold">
-                                Online Answers
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 italic text-[11px]">No upload</span>
-                            )}
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              {hasUploadedFile && (
+                                <a
+                                  href={downloadLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  download
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition border border-indigo-200 shadow-2xs"
+                                  title="Click to download student write-up"
+                                >
+                                  <Download size={13} />
+                                  <span className="truncate max-w-[120px]">{displayFileName}</span>
+                                </a>
+                              )}
+                              {st.submitted || st.submittedAt ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectingRow(st)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] transition cursor-pointer shadow-2xs"
+                                  title="View student's answers & mark"
+                                >
+                                  <Eye size={12} />
+                                  <span>
+                                    {st.gradingBreakdown
+                                      ? `View Answers (${st.gradingBreakdown.objectiveScore}/${st.gradingBreakdown.objectiveMaxScore})`
+                                      : 'View Answers'}
+                                  </span>
+                                </button>
+                              ) : (
+                                !hasUploadedFile && (
+                                  <span className="text-slate-400 italic text-[11px]">No submission</span>
+                                )
+                              )}
+                            </div>
                           </td>
 
                           <td className="p-4 text-center">
@@ -1317,14 +1426,15 @@ export function TeacherAssignmentsManager() {
                               type="button"
                               onClick={() => handleSaveSingleGrade(st.studentId)}
                               disabled={savingStudentId === st.studentId}
-                              className="p-2 rounded-xl bg-slate-100 hover:bg-emerald-600 hover:text-white text-slate-600 text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                              title="Save this score"
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 shadow-2xs"
+                              title="Save this student's score"
                             >
                               {savingStudentId === st.studentId ? (
-                                <Loader2 size={14} className="animate-spin" />
+                                <Loader2 size={13} className="animate-spin" />
                               ) : (
-                                <Save size={14} />
+                                <Save size={13} />
                               )}
+                              <span>Save</span>
                             </button>
                           </td>
                         </tr>
@@ -2090,6 +2200,190 @@ export function TeacherAssignmentsManager() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* STUDENT SUBMISSION ANSWER INSPECTOR & MARKING MODAL */}
+      {inspectingRow && selectedHomework && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="relative w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl text-slate-900 border border-slate-200 max-h-[90vh] overflow-y-auto space-y-5">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 block">
+                  Student Submission Review &amp; Marking
+                </span>
+                <h3 className="text-lg font-black text-slate-900 mt-0.5">{inspectingRow.name}</h3>
+                <p className="text-xs text-slate-500">
+                  Reg No: <strong className="font-mono">{inspectingRow.registerNo || 'N/A'}</strong> • {selectedHomework.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectingRow(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Auto-Grade Objective Summary */}
+            {inspectingRow.gradingBreakdown && (
+              <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-black text-indigo-950">
+                    Objective Auto-Score: {inspectingRow.gradingBreakdown.objectiveScore} / {inspectingRow.gradingBreakdown.objectiveMaxScore}
+                    {' '}({inspectingRow.gradingBreakdown.correctCount} of {inspectingRow.gradingBreakdown.objectiveCount} correct)
+                  </div>
+                  <p className="text-[11px] text-indigo-700 mt-0.5">
+                    {inspectingRow.gradingBreakdown.hasManualQuestions
+                      ? 'Includes theory or file questions requiring teacher review.'
+                      : 'All questions are objective and eligible for instant auto-grading.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const autoVal = String(inspectingRow.gradingBreakdown?.objectiveScore ?? 0)
+                    handleScoreChange(inspectingRow.studentId, autoVal)
+                    handleFeedbackChange(
+                      inspectingRow.studentId,
+                      inspectingRow.gradingBreakdown?.feedbackSummary || `Auto-graded: ${autoVal}`
+                    )
+                    setInspectingRow((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            score: Number(autoVal),
+                            feedback: prev.gradingBreakdown?.feedbackSummary || `Auto-graded: ${autoVal}`,
+                          }
+                        : null
+                    )
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Sparkles size={12} /> Apply Auto-Score
+                </button>
+              </div>
+            )}
+
+            {/* Question-by-Question Breakdown */}
+            {inspectingRow.gradingBreakdown && inspectingRow.gradingBreakdown.breakdown.length > 0 ? (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {inspectingRow.gradingBreakdown.breakdown.map((q, qIdx) => (
+                  <div
+                    key={q.questionId || qIdx}
+                    className={`p-3.5 rounded-2xl border text-xs space-y-1.5 ${
+                      q.requiresManual
+                        ? 'bg-amber-50/50 border-amber-200'
+                        : q.isCorrect
+                          ? 'bg-emerald-50/50 border-emerald-200'
+                          : 'bg-rose-50/50 border-rose-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-bold text-slate-900">
+                        {qIdx + 1}. {q.questionText}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                          q.requiresManual
+                            ? 'bg-amber-100 text-amber-800'
+                            : q.isCorrect
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {q.requiresManual
+                          ? `Theory (${q.points} pt)`
+                          : q.isCorrect
+                            ? `✓ Correct (+${q.points})`
+                            : `✗ Wrong (0/${q.points})`}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-700">
+                      <span className="font-semibold text-slate-500">Student Answer:</span>{' '}
+                      <span className="font-bold text-slate-900">{q.studentAnswer || '(No answer)'}</span>
+                    </div>
+                    {!q.requiresManual && (
+                      <div className="text-[11px] text-slate-600">
+                        <span className="font-semibold text-slate-500">Correct Answer:</span>{' '}
+                        <span className="font-bold text-emerald-800">{q.expectedAnswer || '—'}</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-2">
+                <div className="font-bold text-slate-800">Submitted Response / Notes:</div>
+                {Array.isArray(inspectingRow.answers) ? (
+                  inspectingRow.answers.map((a: any, idx: number) => (
+                    <p key={idx} className="text-slate-600 whitespace-pre-wrap">
+                      {a?.answerText || a?.notes || a?.note || a?.message || (a?.fileName ? `Uploaded file: ${a.fileName}` : '')}
+                    </p>
+                  ))
+                ) : (
+                  <p className="text-slate-600">
+                    {inspectingRow.answers?.message || inspectingRow.answers?.notes || 'Student submission recorded.'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Quick Grade & Save Bar */}
+            <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end text-xs">
+              <div className="sm:col-span-3">
+                <label className="block font-bold text-slate-700 mb-1">
+                  Score (Max {selectedHomework.maxMarks || 20})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max={selectedHomework.maxMarks || 20}
+                  value={
+                    submissions.find((s) => s.studentId === inspectingRow.studentId)?.score ?? ''
+                  }
+                  onChange={(e) => {
+                    handleScoreChange(inspectingRow.studentId, e.target.value)
+                    setInspectingRow((prev) =>
+                      prev ? { ...prev, score: e.target.value === '' ? null : Number(e.target.value) } : null
+                    )
+                  }}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 font-mono font-bold text-slate-900"
+                />
+              </div>
+              <div className="sm:col-span-6">
+                <label className="block font-bold text-slate-700 mb-1">Teacher Remark</label>
+                <input
+                  type="text"
+                  value={
+                    submissions.find((s) => s.studentId === inspectingRow.studentId)?.feedback || ''
+                  }
+                  onChange={(e) => {
+                    handleFeedbackChange(inspectingRow.studentId, e.target.value)
+                    setInspectingRow((prev) => (prev ? { ...prev, feedback: e.target.value } : null))
+                  }}
+                  placeholder="Enter marking feedback..."
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 text-slate-900"
+                />
+              </div>
+              <div className="sm:col-span-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSaveSingleGrade(inspectingRow.studentId)}
+                  disabled={savingStudentId === inspectingRow.studentId}
+                  className="w-full h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {savingStudentId === inspectingRow.studentId ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Save size={14} />
+                  )}
+                  <span>Save Grade</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

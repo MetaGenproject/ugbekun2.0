@@ -1092,7 +1092,14 @@ function normalizeQuestions(raw: any): any[] {
     try {
       setSubmittingHw(true)
       setHwSuccessMsg(null)
-      const res = await apiSlice.post<{ success: boolean; message: string; submission?: any }>(
+      const res = await apiSlice.post<{
+        success: boolean
+        message: string
+        submission?: any
+        autoGraded?: boolean
+        autoScore?: number
+        maxScore?: number
+      }>(
         endpoints.student.submitHomework(selectedHomework.id),
         {
           answers: payloadAnswers.length > 0 ? payloadAnswers : undefined,
@@ -1103,7 +1110,24 @@ function normalizeQuestions(raw: any): any[] {
         }
       )
       if (res.success) {
-        setHwSuccessMsg('Homework submitted successfully to your teacher!')
+        const finalScore = res.submission?.score ?? null
+        const isAutoGraded = res.autoGraded || (finalScore !== null && finalScore !== undefined)
+        setHwSuccessMsg(
+          isAutoGraded
+            ? res.message || `Homework submitted and auto-graded: ${finalScore}/${res.maxScore || selectedHomework.maxMarks || 20}!`
+            : 'Homework submitted successfully to your teacher!'
+        )
+        setSelectedHomework((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                submitted: true,
+                score: finalScore,
+                submissionScore: finalScore,
+                feedback: res.submission?.feedback ?? prev.feedback,
+              }
+            : prev
+        )
         if (tasks) {
           setTasks((prev) =>
             prev
@@ -1115,8 +1139,8 @@ function normalizeQuestions(raw: any): any[] {
                           ...h,
                           submitted: true,
                           submittedAt: new Date().toISOString(),
-                          submissionScore: res.submission?.score ?? null,
-                          submissionStatus: res.submission?.score !== null ? 'GRADED' : 'SUBMITTED',
+                          submissionScore: finalScore,
+                          submissionStatus: finalScore !== null ? 'GRADED' : 'SUBMITTED',
                         }
                       : h
                   ),
@@ -1127,7 +1151,7 @@ function normalizeQuestions(raw: any): any[] {
         setTimeout(() => {
           setShowSubmitHwModal(false)
           setHwSuccessMsg(null)
-        }, 1500)
+        }, isAutoGraded ? 2800 : 1500)
       }
     } catch (err: any) {
       showSystemStatus(resolveHttpStatus(500, err.message || 'Failed to submit homework.'))
@@ -2400,7 +2424,7 @@ function normalizeQuestions(raw: any): any[] {
                       </div>
 
                       {/* MCQ Options */}
-                      {qType === 'MCQ' && Array.isArray(q.options) && (
+                      {(qType === 'MCQ' || qType === 'MULTIPLE_CHOICE' || qType === 'OBJECTIVE' || qType === 'OBJ') && Array.isArray(q.options) && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                           {q.options.map((opt: string, oIdx: number) => {
                             const isSelected = currentAns === opt || currentAns === String(oIdx)
@@ -2425,7 +2449,7 @@ function normalizeQuestions(raw: any): any[] {
                       )}
 
                       {/* True / False Options */}
-                      {qType === 'TF' && (
+                      {(qType === 'TF' || qType === 'TRUE_FALSE' || qType === 'TRUE/FALSE' || qType === 'BOOLEAN') && (
                         <div className="grid grid-cols-2 gap-3 pt-2">
                           {['True', 'False'].map((tfOpt) => {
                             const isSelected = currentAns.toLowerCase() === tfOpt.toLowerCase()
