@@ -63,6 +63,7 @@ interface HomeworkRow {
   termName?: string | null
   classId?: number
   subjectId?: number
+  maxMarks?: number
   class?: { id: number; name: string }
   subject?: { id: number; name: string }
   submissions?: Array<{ id: number; score?: number | null }>
@@ -90,6 +91,28 @@ interface SubmissionRecord {
   feedback?: string | null
   answers?: any
   createdAt: string
+  gradingBreakdown?: {
+    totalScore: number
+    objectiveScore: number
+    objectiveMaxScore: number
+    maxPossibleScore: number
+    hasManualQuestions: boolean
+    autoGradable: boolean
+    correctCount: number
+    objectiveCount: number
+    feedbackSummary: string
+    breakdown: Array<{
+      questionId: string
+      questionText: string
+      type: 'MCQ' | 'TF' | 'THEORY'
+      points: number
+      studentAnswer: string
+      expectedAnswer: string
+      isCorrect: boolean | null
+      earnedPoints: number | null
+      requiresManual: boolean
+    }>
+  } | null
   student?: {
     id: number
     firstName: string
@@ -454,11 +477,78 @@ export function HomeworkManagement() {
       if (res.success) {
         setSubmissions(res.submissions || [])
         setEnrolledStudents(res.enrolledStudents || [])
+        if (res.homework) {
+          setSelectedHomeworkForReview((prev) => (prev ? { ...prev, ...res.homework } : hw))
+        }
       }
     } catch (err: any) {
       alert(err.message || 'Failed to load homework submissions.')
     } finally {
       setLoadingSubmissions(false)
+    }
+  }
+
+  const [isAutoGrading, setIsAutoGrading] = useState(false)
+  const [scoringStudent, setScoringStudent] = useState<EnrolledStudent | null>(null)
+  const [manualScoreInput, setManualScoreInput] = useState('')
+  const [manualFeedbackInput, setManualFeedbackInput] = useState('')
+  const [savingManualScore, setSavingManualScore] = useState(false)
+
+  // 1-Click Auto-Grade All Online Submissions (Admin)
+  const handleAutoGradeAll = async () => {
+    if (!selectedHomeworkForReview) return
+    setIsAutoGrading(true)
+    try {
+      const res = await apiSlice.post<{ success: boolean; gradedCount?: number; message?: string }>(
+        endpoints.admin.autoGradeHomework(selectedHomeworkForReview.id),
+        {}
+      )
+      if (res.success) {
+        showToast(res.message || 'Auto-grading completed!')
+        await handleOpenPerformanceModal(selectedHomeworkForReview)
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to auto-grade submissions.')
+    } finally {
+      setIsAutoGrading(false)
+    }
+  }
+
+  // Enter Manual / Offline Score for an Unsubmitted Student
+  const handleSaveManualStudentScore = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedHomeworkForReview || !scoringStudent) return
+    const num = Number(manualScoreInput)
+    const maxPts = analyticsSummary.maxMarks
+    if (manualScoreInput === '' || Number.isNaN(num) || num < 0 || num > maxPts) {
+      alert(`Please enter a valid score between 0 and ${maxPts}.`)
+      return
+    }
+    setSavingManualScore(true)
+    try {
+      const res = await apiSlice.post<{ success: boolean; message?: string }>(
+        endpoints.admin.batchGradeHomework(selectedHomeworkForReview.id),
+        {
+          grades: [
+            {
+              studentId: scoringStudent.id,
+              score: num,
+              feedback: manualFeedbackInput.trim() || 'Marked by Admin',
+            },
+          ],
+        }
+      )
+      if (res.success) {
+        showToast(`Score (${num}/${maxPts}) saved for ${scoringStudent.firstName} ${scoringStudent.lastName}!`)
+        setScoringStudent(null)
+        setManualScoreInput('')
+        setManualFeedbackInput('')
+        await handleOpenPerformanceModal(selectedHomeworkForReview)
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to save student score.')
+    } finally {
+      setSavingManualScore(false)
     }
   }
 
@@ -505,8 +595,14 @@ export function HomeworkManagement() {
     }
   }
 
-  // Analytics KPI Computations
+  // Analytics KPI Computations (percentage-aware against actual homework maxMarks)
   const analyticsSummary = useMemo(() => {
+    const qList = Array.isArray(selectedHomeworkForReview?.questions) ? selectedHomeworkForReview.questions : []
+    const computedMax =
+      Number(selectedHomeworkForReview?.maxMarks) ||
+      (qList.length > 0 ? qList.reduce((sum: number, q: any) => sum + (Number(q.points ?? q.marks) || 1), 0) : 20)
+    const maxMarks = computedMax > 0 ? computedMax : 20
+
     const totalEnrolled = enrolledStudents.length || submissions.length
     const submittedCount = submissions.length
     const submissionRate = totalEnrolled > 0 ? Math.round((submittedCount / totalEnrolled) * 100) : 0
@@ -518,10 +614,11 @@ export function HomeworkManagement() {
     const avgScore = scores.length > 0 ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : 0
     const highScore = scores.length > 0 ? Math.max(...scores) : 0
     const lowScore = scores.length > 0 ? Math.min(...scores) : 0
-    const passCount = scores.filter((score) => score >= 50).length
+    const passCount = scores.filter((score) => (score / maxMarks) * 100 >= 50).length
     const passRate = scores.length > 0 ? Math.round((passCount / scores.length) * 100) : 0
 
     return {
+      maxMarks,
       totalEnrolled,
       submittedCount,
       submissionRate,
@@ -531,7 +628,7 @@ export function HomeworkManagement() {
       lowScore,
       passRate,
     }
-  }, [enrolledStudents, submissions])
+  }, [enrolledStudents, submissions, selectedHomeworkForReview])
 
   // Unsubmitted students list
   const unsubmittedStudentsList = useMemo(() => {
@@ -554,7 +651,7 @@ export function HomeworkManagement() {
     <div className="space-y-6 pb-12 animate-in fade-in duration-200">
       {/* SUCCESS TOAST NOTIFICATION */}
       {successToast && (
-        <div className="fixed top-5 right-5 z-50 bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-in slide-in-from-top-3">
+        <div className="fixed top-5 right-5 z-[80] bg-emerald-600 text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 animate-in slide-in-from-top-3">
           <CheckCircle2 size={18} />
           <span className="text-xs font-bold">{successToast}</span>
         </div>
@@ -1483,7 +1580,7 @@ export function HomeworkManagement() {
       {/* MODAL: SUBMISSIONS & PERFORMANCE ANALYTICS */}
       {/* ========================================================================= */}
       {selectedHomeworkForReview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl border border-slate-100 shadow-2xl max-w-4xl w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-6 flex flex-col max-h-[90vh]">
             {/* MODAL HEADER */}
             <div className="px-6 py-4 bg-purple-900 text-white flex items-center justify-between shrink-0">
@@ -1497,16 +1594,31 @@ export function HomeworkManagement() {
                   {selectedHomeworkForReview.subject?.name}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedHomeworkForReview(null)
-                  setInspectingSubmission(null)
-                }}
-                className="p-1 hover:bg-white/10 rounded-lg text-white/70 transition cursor-pointer"
-              >
-                <X size={18} />
-              </button>
+              <div className="flex items-center gap-2">
+                {Array.isArray(selectedHomeworkForReview.questions) && selectedHomeworkForReview.questions.length > 0 && submissions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleAutoGradeAll}
+                    disabled={isAutoGrading}
+                    className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    title="Auto-grade all submitted online MCQ & True/False answers"
+                  >
+                    {isAutoGrading ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                    Auto-Grade Online
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedHomeworkForReview(null)
+                    setInspectingSubmission(null)
+                    setScoringStudent(null)
+                  }}
+                  className="p-1 hover:bg-white/10 rounded-lg text-white/70 transition cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
             </div>
 
             {/* PERFORMANCE METRICS KPI BAR */}
@@ -1640,19 +1752,24 @@ export function HomeworkManagement() {
 
                                 <div className="flex items-center gap-3 self-end sm:self-center">
                                   <div className="text-right">
-                                    <span
-                                      className={`px-3 py-1 rounded-xl text-xs font-black inline-block ${
-                                        scoreNum === null
-                                          ? 'bg-slate-100 text-slate-700'
-                                          : scoreNum >= 70
-                                            ? 'bg-emerald-100 text-emerald-800'
-                                            : scoreNum >= 50
-                                              ? 'bg-amber-100 text-amber-800'
-                                              : 'bg-rose-100 text-rose-800'
-                                      }`}
-                                    >
-                                      {scoreNum !== null ? `Score: ${scoreNum}` : 'Ungraded'}
-                                    </span>
+                                    {(() => {
+                                      const pct = scoreNum !== null ? Math.round((scoreNum / analyticsSummary.maxMarks) * 100) : null
+                                      return (
+                                        <span
+                                          className={`px-3 py-1 rounded-xl text-xs font-black inline-block ${
+                                            pct === null
+                                              ? 'bg-slate-100 text-slate-700'
+                                              : pct >= 70
+                                                ? 'bg-emerald-100 text-emerald-800'
+                                                : pct >= 50
+                                                  ? 'bg-amber-100 text-amber-800'
+                                                  : 'bg-rose-100 text-rose-800'
+                                          }`}
+                                        >
+                                          {scoreNum !== null ? `Score: ${scoreNum}/${analyticsSummary.maxMarks} (${pct}%)` : 'Ungraded'}
+                                        </span>
+                                      )
+                                    })()}
                                   </div>
 
                                   <button
@@ -1662,9 +1779,9 @@ export function HomeworkManagement() {
                                       setGradingScore(sub.score !== null ? String(sub.score) : '')
                                       setGradingFeedback(sub.feedback || '')
                                     }}
-                                    className="px-3.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                                    className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
                                   >
-                                    <Eye size={13} /> Review Answers
+                                    <Eye size={13} /> Review &amp; Grade
                                   </button>
                                 </div>
                               </div>
@@ -1700,9 +1817,22 @@ export function HomeworkManagement() {
                                   <span className="text-[10px] text-slate-400">Reg: {st.registerNo || 'N/A'}</span>
                                 </div>
                               </div>
-                              <span className="px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[10px] font-bold border border-rose-100">
-                                Pending
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="px-2 py-0.5 bg-rose-50 text-rose-700 rounded-md text-[10px] font-bold border border-rose-100">
+                                  Pending
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setScoringStudent(st)
+                                    setManualScoreInput('')
+                                    setManualFeedbackInput('')
+                                  }}
+                                  className="px-2.5 py-1 bg-purple-50 hover:bg-purple-600 hover:text-white text-purple-700 rounded-lg text-[10px] font-bold border border-purple-200 transition cursor-pointer"
+                                >
+                                  Score / Mark
+                                </button>
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -1725,7 +1855,10 @@ export function HomeworkManagement() {
                               <div className="grid grid-cols-2 gap-1.5 pt-1">
                                 {q.options.map((opt: string, oi: number) => {
                                   const letter = String.fromCharCode(65 + oi)
-                                  const isCorrect = (q.correctAnswer || q.correctOption) === letter
+                                  const rawKey = String(q.correctOption || q.correctAnswer || '').trim()
+                                  const isCorrect =
+                                    rawKey.toUpperCase() === letter ||
+                                    rawKey.toLowerCase() === String(opt || '').trim().toLowerCase()
                                   return (
                                     <div
                                       key={oi}
@@ -1761,7 +1894,7 @@ export function HomeworkManagement() {
       {/* DRAWER / MODAL: DETAILED STUDENT ANSWERS REVIEW & GRADING */}
       {/* ========================================================================= */}
       {inspectingSubmission && selectedHomeworkForReview && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl border border-slate-100 shadow-2xl max-w-2xl w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-6 flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
               <div>
@@ -1782,50 +1915,99 @@ export function HomeworkManagement() {
             </div>
 
             <div className="p-6 overflow-y-auto flex-1 space-y-4">
+              {/* AUTO-GRADE SUMMARY BANNER (WHEN ONLINE ANSWERS EXIST) */}
+              {inspectingSubmission.gradingBreakdown && (
+                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-black text-indigo-950">
+                      Objective Auto-Score: {inspectingSubmission.gradingBreakdown.objectiveScore} /{' '}
+                      {inspectingSubmission.gradingBreakdown.objectiveMaxScore} (
+                      {inspectingSubmission.gradingBreakdown.correctCount} of{' '}
+                      {inspectingSubmission.gradingBreakdown.objectiveCount} correct)
+                    </div>
+                    <p className="text-[11px] text-indigo-700 mt-0.5">
+                      {inspectingSubmission.gradingBreakdown.hasManualQuestions
+                        ? 'Contains theory/file items requiring manual review.'
+                        : 'All objective answers verified against the Question Bank answer key.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGradingScore(String(inspectingSubmission.gradingBreakdown?.objectiveScore ?? 0))
+                      setGradingFeedback(inspectingSubmission.gradingBreakdown?.feedbackSummary || '')
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles size={12} /> Apply Auto-Score
+                  </button>
+                </div>
+              )}
+
               {/* STUDENT ANSWERS BREAKDOWN */}
               <div className="space-y-3">
                 <h5 className="font-extrabold text-xs text-slate-800 uppercase tracking-wider">Student Answers</h5>
-                {Array.isArray(selectedHomeworkForReview.questions) && selectedHomeworkForReview.questions.length > 0 ? (
-                  selectedHomeworkForReview.questions.map((q: any, idx: number) => {
-                    const studentAnsObj = Array.isArray(inspectingSubmission.answers)
-                      ? inspectingSubmission.answers.find((a: any) => String(a.questionId) === String(q.id))
-                      : null
-                    const studentAnsText = studentAnsObj?.answerText || 'No answer submitted'
-                    const correctKey = String(q.correctAnswer || q.correctOption || '').trim().toUpperCase()
-                    const isMatch = correctKey && String(studentAnsText).trim().toUpperCase() === correctKey
-
-                    return (
-                      <div key={idx} className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-slate-800">Question {idx + 1}</span>
-                          <span className="text-[11px] font-bold text-slate-500">{q.marks || q.points || 1} mark(s)</span>
-                        </div>
-                        <p className="text-xs text-slate-800 font-semibold">{q.questionText}</p>
-
-                        <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-xs space-y-1">
-                          <div className="flex items-center justify-between">
-                            <span className="text-slate-500 font-medium">Student Answer:</span>
-                            <span
-                              className={`font-black px-2 py-0.5 rounded-md ${
-                                isMatch ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                              }`}
-                            >
-                              {studentAnsText}
-                            </span>
-                          </div>
-                          {correctKey && (
-                            <div className="flex items-center justify-between text-slate-500 text-[11px]">
-                              <span>Correct Key:</span>
-                              <span className="font-bold text-emerald-700">{correctKey}</span>
-                            </div>
-                          )}
-                        </div>
+                {inspectingSubmission.gradingBreakdown && inspectingSubmission.gradingBreakdown.breakdown.length > 0 ? (
+                  inspectingSubmission.gradingBreakdown.breakdown.map((q, idx) => (
+                    <div
+                      key={q.questionId || idx}
+                      className={`p-3.5 rounded-2xl border space-y-2 ${
+                        q.requiresManual
+                          ? 'bg-amber-50/40 border-amber-200'
+                          : q.isCorrect
+                            ? 'bg-emerald-50/40 border-emerald-200'
+                            : 'bg-rose-50/40 border-rose-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800">
+                          Question {idx + 1} ({q.type})
+                        </span>
+                        <span
+                          className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            q.requiresManual
+                              ? 'bg-amber-100 text-amber-800'
+                              : q.isCorrect
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {q.requiresManual
+                            ? `Manual (${q.points} mark${q.points === 1 ? '' : 's'})`
+                            : q.isCorrect
+                              ? `✓ Correct (+${q.points})`
+                              : `✗ Wrong (0/${q.points})`}
+                        </span>
                       </div>
-                    )
-                  })
+                      <p className="text-xs text-slate-900 font-semibold">{q.questionText}</p>
+
+                      <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500 font-medium">Student Answer:</span>
+                          <span
+                            className={`font-black px-2 py-0.5 rounded-md ${
+                              q.requiresManual
+                                ? 'bg-slate-100 text-slate-800'
+                                : q.isCorrect
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {q.studentAnswer || 'No answer submitted'}
+                          </span>
+                        </div>
+                        {!q.requiresManual && q.expectedAnswer && (
+                          <div className="flex items-center justify-between gap-2 text-slate-500 text-[11px]">
+                            <span>Correct Answer:</span>
+                            <span className="font-bold text-emerald-700">{q.expectedAnswer}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))
                 ) : (
                   <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-xs">
-                    <span className="font-bold block mb-1 text-slate-700">Raw Submitted Answers:</span>
+                    <span className="font-bold block mb-1 text-slate-700">Submitted Response / Notes:</span>
                     <pre className="text-[11px] text-slate-600 whitespace-pre-wrap font-mono">
                       {JSON.stringify(inspectingSubmission.answers, null, 2)}
                     </pre>
@@ -1836,19 +2018,21 @@ export function HomeworkManagement() {
               {/* GRADING & FEEDBACK SECTION */}
               <div className="p-4 bg-purple-50/70 rounded-2xl border border-purple-200 space-y-3">
                 <h5 className="font-extrabold text-xs text-purple-900 uppercase tracking-wider flex items-center gap-1.5">
-                  <Award size={14} /> Adjust Score & Teacher Commentary
+                  <Award size={14} /> Adjust Score &amp; Commentary (Max: {analyticsSummary.maxMarks})
                 </h5>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Assigned Score</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Assigned Score (0 – {analyticsSummary.maxMarks})
+                    </label>
                     <input
                       type="number"
                       min={0}
-                      max={100}
+                      max={analyticsSummary.maxMarks}
                       value={gradingScore}
                       onChange={(e) => setGradingScore(e.target.value)}
-                      placeholder="e.g. 85"
+                      placeholder={`e.g. ${analyticsSummary.maxMarks}`}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-purple-400"
                     />
                   </div>
@@ -1873,11 +2057,78 @@ export function HomeworkManagement() {
                     className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-black shadow-md transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {isSavingGrade ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                    Save Grade & Feedback
+                    Save Grade &amp; Feedback
                   </button>
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MANUAL / OFFLINE SCORE ENTRY MODAL FOR UNSUBMITTED STUDENT (ADMIN) */}
+      {scoringStudent && selectedHomeworkForReview && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-3xl border border-slate-100 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-6 py-4 bg-purple-900 text-white flex items-center justify-between">
+              <div>
+                <h4 className="font-black text-sm">Record Student Score</h4>
+                <p className="text-[11px] text-purple-200">
+                  {scoringStudent.firstName} {scoringStudent.lastName} ({scoringStudent.registerNo || 'N/A'})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScoringStudent(null)}
+                className="p-1 hover:bg-white/10 rounded-lg text-white/70 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveManualStudentScore} className="p-6 space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Score (0 – {analyticsSummary.maxMarks}) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={analyticsSummary.maxMarks}
+                  value={manualScoreInput}
+                  onChange={(e) => setManualScoreInput(e.target.value)}
+                  placeholder={`Enter score out of ${analyticsSummary.maxMarks}`}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Remark / Feedback</label>
+                <input
+                  type="text"
+                  value={manualFeedbackInput}
+                  onChange={(e) => setManualFeedbackInput(e.target.value)}
+                  placeholder="e.g. Offline exercise book marked"
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setScoringStudent(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingManualScore}
+                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {savingManualScore ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                  Save Score
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

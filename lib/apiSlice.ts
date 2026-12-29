@@ -240,6 +240,7 @@ export const endpoints = {
     homeworks: `${BASE_URL}/admin/homeworks`,
     homeworkSubmissions: (id: number) => `${BASE_URL}/admin/homeworks/${id}/submissions`,
     gradeHomework: (submissionId: number) => `${BASE_URL}/admin/homeworks/submissions/${submissionId}/grade`,
+    batchGradeHomework: (id: number) => `${BASE_URL}/admin/homeworks/${id}/batch-grade`,
     autoGradeHomework: (id: number) => `${BASE_URL}/admin/homeworks/${id}/auto-grade`,
     deleteHomework: (id: number) => `${BASE_URL}/admin/homeworks/${id}`,
     cbtDistributionAnalytics: (id: number) => `${BASE_URL}/admin/cbt/distributions/${id}/analytics`,
